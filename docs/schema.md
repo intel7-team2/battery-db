@@ -345,6 +345,26 @@ design-notes의 "공급 인계" 규칙을 따른다. 같은 request_id로는 다
 - LOT 보류 때 영향 범위: lot_hold → cell(lot_code) → pack_slot → pack
 - 팩 안 셀 전압 편차: pack_slot → 셀의 최신 electrical 검사 ocv_mv의 최댓값 − 최솟값
 
+## 5. SCADA·MES 뷰 (`schema/07_scada_views.sql`)
+
+Grafana 패널은 아래 뷰를 몇 줄로 읽는다. 지표 계산은 여기 한 곳에만 둔다 (화면 구성: digital-twin-a `docs/scada/ux-review.md`).
+run 단위 뷰에는 `purpose`가 있고, 관제 화면·알림은 `purpose <> 'fake'`가 기본이다.
+
+| 뷰 | 화면 | 내용 |
+|---|---|---|
+| `v_run_latest` | 공통 | 라인별 기본 run (실데이터 우선, 없으면 가짜) |
+| `v_feed_freshness` | 배너 | 라인별 마지막 수신, `age_s`, `OK` / `STALE`(60 s) / `NO_DATA` |
+| `v_station_now` | S1 | 스테이션 현재 상태(`unknown` 포함), 열린 알람 수·최고 심각도·미확인 |
+| `v_run_kpi` | S1·M1 | 투입·검사·합격·NG·대기, 합격률, Kit, 시간당 셀 |
+| `v_alarm_active` | S2 | 열린 알람 + HMI 4단계 우선순위, 미확인, 최초 알람 |
+| `v_alarm_hourly`, `v_alarm_code_daily` | S2·M6 | 시간당 알람 수(ISA-18.2), 코드별 빈도·확인/해제 시간 |
+| `v_tester_summary` | S3·M2 | 검사기별 처리 수·NG율·평균 OCV/IR·검사 시간 + 다른 검사기 대비 편향 |
+| `v_tester_recent` | S3 | 검사 원본 + 그때 합격 범위 (점 + 범위 띠) |
+| `v_lane_status`, `v_handoff_status` | S4 | 등급 레인 적재·대기, 인계 4단계·5분 지연 |
+| `v_cell_timeline` | M3 | 셀 하나의 단계별 기록 (등록 → 검사 → 박스 → 인계 → 팩) |
+| `v_criteria_history` | M5 | 판정 기준 버전과 적용 기간 |
+| `v_alert_signals` | 알림 | Grafana 알림 규칙용 숫자: `feed_age_s`, `high_alarms_open`, `unacked_alarms_open`, `lots_held`, `handoff_overdue` |
+
 ## 정해야 할 것
 
 - [ ] 셀 ID 형식: 2A 일련번호(32비트)와 실물 셀 QR을 같은 컬럼에 둘지
