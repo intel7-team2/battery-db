@@ -375,3 +375,17 @@ run 단위 뷰에는 `purpose`가 있고, 관제 화면·알림은 `purpose <> '
 - [ ] 계정(라인별 쓰기 권한 분리), 백업
 - [ ] 시각 기준: PLC 시각과 수집기 시각 중 무엇을 occurred_at으로 할지
 - [ ] 실습실 네트워크에서 Neon(바깥 5432 포트) 접속이 되는지
+
+## 6. 이벤트 → 테이블 (`schema/08_event_projection.sql`)
+
+수집기(2A 브리지)는 `POST /events`로 `event_log`에만 쓴다. `event_log`에 행이 들어오면 트리거가 대시보드가 읽는 테이블로 옮긴다.
+
+| 이벤트 | 옮기는 곳 |
+|---|---|
+| `cell.test_end` | `cell` (없으면 만듦, 등급·상태) + `cell_inspection` (electrical). `result_code` 1 A · 2 B · 3 C · 5 재측정 · 9 NG. 0이나 없으면 건너뜀. `ir_mohm` 0은 못 잰 것으로 null |
+| `alarm.raised` | `alarm` (EMERGENCY·HIGH → 3, MEDIUM → 2, 그 밖 → 1) |
+| `alarm.acked` / `alarm.cleared` | 같은 run·code의 열린 알람 |
+| 그 밖 (`hmi.command` 등) | `event_log`에만 |
+
+- 이벤트마다 `event_projection`에 결과 1행. 실패해도 이벤트 저장은 막지 않고 `error`에 사유 → `v_projection_errors`
+- 트리거 전에 들어온 이벤트: `SELECT project_events();` (가짜 run 제외, 이미 옮긴 것은 건너뜀)
