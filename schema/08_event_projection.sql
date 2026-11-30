@@ -1,0 +1,167 @@
+-- 08_event_projection.sql — event_log 이벤트를 셀·검사·알람 테이블로 옮긴다 (11/30)
+--
+-- 수집기(2A 브리지 bridge/collect.py)는 POST /events로 event_log에만 쓴다. 대시보드(07 뷰)는
+-- cell · cell_inspection · alarm을 읽으므로, event_log에 행이 들어올 때 트리거가 옮겨 준다.
+--
+--   cell.test_end   → cell (없으면 만듦, 등급·상태 갱신) + cell_inspection (electrical 1행)
+--                     payload: ocv_mv, ir_mohm, result_code (1 A, 2 B, 3 C, 5 재측정, 9 NG), attempt
+--   alarm.raised    → alarm 1행 (code, severity, message)
+--   alarm.acked     → 같은 run·code의 열린 알람에 acked_at
+--   alarm.cleared   → 같은 run·code의 열린 알람에 cleared_at
+--   그 밖 (hmi.command 등) → event_log에만 남김
+--
+-- 옮긴 기록은 event_projection에 남는다 (이벤트당 1행). 이미 옮긴 이벤트는 다시 옮기지 않으므로
+-- project_events()를 여러 번 돌려도 된다. 옮기다 실패해도 이벤트 저장은 막지 않고 error에 사유를 남긴다.
+--
+-- 적용: sudo -u postgres psql -d battery -f schema/08_event_projection.sql   (06 뒤, 여러 번 돌려도 됨)
+-- 이미 쌓인 이벤트 옮기기: SELECT project_events();            -- 전부
+--                          SELECT project_events(12);          -- run 12만
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS event_projection (
+    event_id     uuid PRIMARY KEY REFERENCES event_log ON DELETE CASCADE,
+    projected_at timestamptz NOT NULL DEFAULT now(),
+    target       text,          -- 'cell_inspection', 'alarm', 'skip' ...
+    error        text           -- null이면 성공
+);
+ALTER TABLE event_projection OWNER TO battery;
+
+CREATE OR REPLACE FUNCTION project_event(e event_log) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    p        jsonb := e.payload;
+    rc       smallint;
+    v_grade  char(1);
+    crit_id  integer;
+    sev      smallint;
+    a_code   text;
+BEGIN
+    IF e.event_type = 'cell.test_end' THEN
+        IF e.entity_id IS NULL THEN RETURN 'skip: no entity_id'; END IF;
+        rc := nullif(p->>'result_code', '')::smallint;
+        IF rc IS NULL OR rc NOT IN (1, 2, 3, 5, 9) THEN
+            RETURN 'skip: result_code ' || coalesce(rc::text, 'null');
+        END IF;
+        v_grade := CASE rc WHEN 1 THEN 'A' WHEN 2 THEN 'B' WHEN 3 THEN 'C' END;
+        SELECT id INTO crit_id FROM criteria_set
+         WHERE valid_from <= e.occurred_at ORDER BY valid_from DESC LIMIT 1;
+        IF crit_id IS NULL THEN
+            SELECT id INTO crit_id FROM criteria_set ORDER BY valid_from LIMIT 1;
+        END IF;
+
+        INSERT INTO cell (cell_id, run_id, status, grade, created_at)
+        VALUES (e.entity_id, e.run_id,
+                CASE rc WHEN 9 THEN 'rejected' WHEN 5 THEN 'retest' ELSE 'passed' END,
+                v_grade, e.occurred_at)
+        ON CONFLICT (cell_id) DO UPDATE
+           SET status = CASE WHEN cell.status IN ('boxed', 'in_pack', 'scrapped') THEN cell.status
+                             ELSE EXCLUDED.status END,
+               grade  = coalesce(EXCLUDED.grade, cell.grade);
+
+        INSERT INTO cell_inspection (cell_id, kind, station_code, attempt, ocv_mv, ir_mohm,
+                                     result_code, criteria_set_id, measured_at, event_id)
+        VALUES (e.entity_id, 'electrical', e.station_code,
+                coalesce(nullif(p->>'attempt', '')::smallint, 1),
+                nullif(p->>'ocv_mv', '')::integer,
+                nullif(nullif(p->>'ir_mohm', '')::integer, 0),   -- 0 = 못 잼 (재측정 대상)
+                rc, crit_id, e.occurred_at, e.event_id)
+        ON CONFLICT (cell_id, kind, attempt) DO NOTHING;
+        RETURN 'cell_inspection';
+
+    ELSIF e.event_type = 'alarm.raised' THEN
+        a_code := p->>'code';
+        IF a_code IS NULL THEN RETURN 'skip: no code'; END IF;
+        sev := CASE upper(coalesce(p->>'priority', ''))
+                    WHEN 'EMERGENCY' THEN 3 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END;
+        INSERT INTO alarm (station_code, run_id, code, severity, message, raised_at)
+        VALUES (e.station_code, e.run_id, a_code, sev,
+                concat_ws(' · ', p->>'station', p->>'what'), e.occurred_at);
+        RETURN 'alarm';
+
+    ELSIF e.event_type IN ('alarm.acked', 'alarm.cleared') THEN
+        a_code := p->>'code';
+        IF a_code IS NULL THEN RETURN 'skip: no code'; END IF;
+        IF e.event_type = 'alarm.acked' THEN
+            UPDATE alarm SET acked_at = e.occurred_at, acked_by = coalesce(p->>'by', 'hmi')
+             WHERE id = (SELECT id FROM alarm
+                          WHERE alarm.code = a_code AND run_id IS NOT DISTINCT FROM e.run_id
+                            AND acked_at IS NULL AND cleared_at IS NULL
+                          ORDER BY raised_at DESC LIMIT 1);
+        ELSE
+            UPDATE alarm SET cleared_at = e.occurred_at
+             WHERE id = (SELECT id FROM alarm
+                          WHERE alarm.code = a_code AND run_id IS NOT DISTINCT FROM e.run_id
+                            AND cleared_at IS NULL
+                          ORDER BY raised_at DESC LIMIT 1);
+        END IF;
+        RETURN 'alarm';
+    END IF;
+    RETURN 'skip';
+END $$;
+
+-- 한 이벤트를 옮기고 결과를 event_projection에 남긴다. 실패해도 예외를 밖으로 내지 않는다.
+CREATE OR REPLACE FUNCTION project_event_safe(e event_log) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE t text;
+BEGIN
+    IF EXISTS (SELECT 1 FROM event_projection WHERE event_id = e.event_id) THEN RETURN; END IF;
+    -- 가짜 run(fake_run.sql)은 셀·알람을 직접 넣으므로 옮기지 않는다
+    IF EXISTS (SELECT 1 FROM sim_run WHERE run_id = e.run_id AND purpose = 'fake') THEN RETURN; END IF;
+    BEGIN
+        t := project_event(e);
+        INSERT INTO event_projection (event_id, target) VALUES (e.event_id, t);
+    EXCEPTION WHEN others THEN
+        INSERT INTO event_projection (event_id, target, error) VALUES (e.event_id, 'error', SQLERRM);
+    END;
+END $$;
+
+CREATE OR REPLACE FUNCTION event_log_project() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    PERFORM project_event_safe(NEW);
+    RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS event_log_project ON event_log;
+CREATE TRIGGER event_log_project AFTER INSERT ON event_log
+    FOR EACH ROW EXECUTE FUNCTION event_log_project();
+
+-- 이미 쌓인 이벤트 옮기기 (가짜 run 제외, 시각 순). 옮긴 개수를 돌려준다.
+CREATE OR REPLACE FUNCTION project_events(only_run integer DEFAULT NULL) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE e event_log; n integer := 0;
+BEGIN
+    FOR e IN SELECT l.* FROM event_log l
+             LEFT JOIN sim_run r ON r.run_id = l.run_id
+             LEFT JOIN event_projection p ON p.event_id = l.event_id
+             WHERE p.event_id IS NULL
+               AND r.purpose IS DISTINCT FROM 'fake'
+               AND (only_run IS NULL OR l.run_id = only_run)
+             ORDER BY l.occurred_at, l.seq NULLS LAST
+    LOOP
+        PERFORM project_event_safe(e);
+        n := n + 1;
+    END LOOP;
+    RETURN n;
+END $$;
+
+ALTER FUNCTION project_event(event_log)      OWNER TO battery;
+ALTER FUNCTION project_event_safe(event_log) OWNER TO battery;
+ALTER FUNCTION event_log_project()           OWNER TO battery;
+ALTER FUNCTION project_events(integer)       OWNER TO battery;
+REVOKE ALL ON FUNCTION project_events(integer) FROM PUBLIC;
+
+GRANT SELECT ON event_projection TO reader, writer_2a, writer_pack;
+
+-- 옮기기 실패만 모아 보기
+CREATE OR REPLACE VIEW v_projection_errors AS
+SELECT p.event_id, l.run_id, l.seq, l.event_type, l.entity_id, l.station_code, l.occurred_at,
+       p.error, p.projected_at
+FROM event_projection p JOIN event_log l USING (event_id)
+WHERE p.error IS NOT NULL
+ORDER BY p.projected_at DESC;
+ALTER VIEW v_projection_errors OWNER TO battery;
+GRANT SELECT ON v_projection_errors TO reader;
+
+COMMIT;
