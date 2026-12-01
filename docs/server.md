@@ -49,7 +49,12 @@ DB 터널과 API 터널을 한 번에: `ssh -N -L 5433:localhost:5432 -L 8000:lo
 | `grafana` | Grafana SCADA 데이터 소스 | `reader`와 같음 + 읽기 전용 트랜잭션, 쿼리 10초 제한, 동시 연결 5개 |
 | `writer_2a` | 2A 수집기 | 2A 테이블 쓰기 (`schema/04_roles.sql`) |
 | `writer_pack` | 팩 라인 | 팩 테이블 쓰기 |
+| `writer_2b` | 2B 번역기 (제안, 아직 없음) | `post_*` 쓰기 + 공통 표 2B 행. B조 `scada_2b/schema/09_2b.sql`을 팀 합의 뒤 적용하면 생김 |
 | `battery` | 관리자 (스키마 변경) | 소유자 |
+
+**2B 번역기가 DB에 직접 쓸 때 (12/1):** 쉘이 있는 `ubuntu`가 아니라 위 `tunnel` 계정으로 터널을 연다. 번역기를 돌리는 사람의 GitHub 아이디를 `/etc/gh-tunnel-users`에 넣고, `writer_2b` 비밀번호는 관리자가 따로 전한다.
+올리기 전에 고칠 것: `09_2b.sql` · `10_2b_views.sql`을 postgres로 돌리면 `post_*` · `v_2b_*` 주인이 postgres가 되어 `battery`가 못 읽는다 → 08처럼 `ALTER ... OWNER TO battery`를 넣는다.
+DB 직접 쓰기는 API와 달리 `event_log.source`를 막지 않는다 (`writer_2b`도 `'2A'` 행을 넣을 수 있음). 나중에 API `write:2b`로 옮기면 막힌다 ([architecture-proposal.md](architecture-proposal.md) §4).
 
 Grafana PostgreSQL 데이터 소스: Host `localhost:5433` (Docker 안이면 `host.docker.internal:5433`), Database `battery`, User `grafana`, TLS `disable` (SSH 터널이 암호화), Version 16.
 
