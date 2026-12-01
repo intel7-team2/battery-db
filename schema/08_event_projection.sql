@@ -8,6 +8,7 @@
 --   alarm.raised    → alarm 1행 (code, severity, message)
 --   alarm.acked     → 같은 run·code의 열린 알람에 acked_at
 --   alarm.cleared   → 같은 run·code의 열린 알람에 cleared_at
+--                     같은 코드가 여러 개 열려 있으면 entity_id(셀·팩)가 같은 알람을 먼저, 그다음 가장 최근 것 (12/1)
 --   그 밖 (hmi.command 등) → event_log에만 남김
 --
 -- 옮긴 기록은 event_projection에 남는다 (이벤트당 1행). 이미 옮긴 이벤트는 다시 옮기지 않으므로
@@ -27,6 +28,9 @@ CREATE TABLE IF NOT EXISTS event_projection (
 );
 ALTER TABLE event_projection OWNER TO battery;
 
+-- 알람을 만든 이벤트 (12/1). 확인·해제 이벤트를 같은 셀·팩의 알람에 맞추는 데 쓴다. 직접 넣은 알람은 null
+ALTER TABLE alarm ADD COLUMN IF NOT EXISTS event_id uuid REFERENCES event_log ON DELETE SET NULL;
+
 CREATE OR REPLACE FUNCTION project_event(e event_log) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
@@ -36,6 +40,7 @@ DECLARE
     crit_id  integer;
     sev      smallint;
     a_code   text;
+    a_id     bigint;
 BEGIN
     IF e.event_type = 'cell.test_end' THEN
         IF e.entity_id IS NULL THEN RETURN 'skip: no entity_id'; END IF;
@@ -74,26 +79,27 @@ BEGIN
         IF a_code IS NULL THEN RETURN 'skip: no code'; END IF;
         sev := CASE upper(coalesce(p->>'priority', ''))
                     WHEN 'EMERGENCY' THEN 3 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END;
-        INSERT INTO alarm (station_code, run_id, code, severity, message, raised_at)
+        INSERT INTO alarm (station_code, run_id, code, severity, message, raised_at, event_id)
         VALUES (e.station_code, e.run_id, a_code, sev,
-                concat_ws(' · ', p->>'station', p->>'what'), e.occurred_at);
+                concat_ws(' · ', p->>'station', p->>'what'), e.occurred_at, e.event_id);
         RETURN 'alarm';
 
     ELSIF e.event_type IN ('alarm.acked', 'alarm.cleared') THEN
         a_code := p->>'code';
         IF a_code IS NULL THEN RETURN 'skip: no code'; END IF;
+        -- 같은 run·code의 열린 알람 중: 만든 이벤트의 entity_id가 같은 것 → 가장 최근 것
+        SELECT a.id INTO a_id
+          FROM alarm a LEFT JOIN event_log r ON r.event_id = a.event_id
+         WHERE a.code = a_code AND a.run_id IS NOT DISTINCT FROM e.run_id
+           AND a.cleared_at IS NULL
+           AND (e.event_type = 'alarm.cleared' OR a.acked_at IS NULL)
+         ORDER BY (r.entity_id IS NOT DISTINCT FROM e.entity_id) DESC, a.raised_at DESC, a.id DESC
+         LIMIT 1;
+        IF a_id IS NULL THEN RETURN 'skip: no open alarm'; END IF;
         IF e.event_type = 'alarm.acked' THEN
-            UPDATE alarm SET acked_at = e.occurred_at, acked_by = coalesce(p->>'by', 'hmi')
-             WHERE id = (SELECT id FROM alarm
-                          WHERE alarm.code = a_code AND run_id IS NOT DISTINCT FROM e.run_id
-                            AND acked_at IS NULL AND cleared_at IS NULL
-                          ORDER BY raised_at DESC LIMIT 1);
+            UPDATE alarm SET acked_at = e.occurred_at, acked_by = coalesce(p->>'by', 'hmi') WHERE id = a_id;
         ELSE
-            UPDATE alarm SET cleared_at = e.occurred_at
-             WHERE id = (SELECT id FROM alarm
-                          WHERE alarm.code = a_code AND run_id IS NOT DISTINCT FROM e.run_id
-                            AND cleared_at IS NULL
-                          ORDER BY raised_at DESC LIMIT 1);
+            UPDATE alarm SET cleared_at = e.occurred_at WHERE id = a_id;
         END IF;
         RETURN 'alarm';
     END IF;
