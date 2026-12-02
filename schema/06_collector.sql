@@ -36,7 +36,8 @@ WHERE s.next_seq - s.seq > 1;
 
 -- 셀마다 이벤트 단계 확인. 끝(packed/scrapped)까지 못 갔거나 앞 단계가 빠진 셀만.
 -- 아직 라인 위에 있는 셀을 빼려고: run이 끝났거나 마지막 이벤트 뒤 10분이 지난 셀만 본다.
--- 이벤트 이름은 collector/config/2a.toml 가정값 기준 (PLC 합의 후 바뀌면 여기도)
+-- 2A 실제 흐름 (12/2): test_end → sorted (A/B/C 레인 또는 RJ2) → 레인이면 packed. 끝 = packed, scrapped, RJ 배출.
+-- created·id_read는 그 run이 그 이벤트를 하나라도 보냈을 때만 요구한다 (지금 2A 브리지는 안 보냄, 가짜 run 4는 보냄).
 CREATE OR REPLACE VIEW v_cell_incomplete AS
 WITH c AS (
     SELECT run_id, entity_id AS cell_id,
@@ -47,23 +48,34 @@ WITH c AS (
            bool_or(event_type = 'cell.created')                         AS has_created,
            bool_or(event_type = 'cell.id_read')                         AS has_id_read,
            bool_or(event_type = 'cell.test_end')                        AS has_test_end,
-           bool_or(event_type = 'cell.scrapped')                        AS scrapped,
+           bool_or(event_type = 'cell.sorted')                          AS has_sorted,
+           bool_or(event_type = 'cell.scrapped'
+                   OR (event_type = 'cell.sorted' AND station_code LIKE '2A-RJ%')) AS scrapped,
            bool_or(event_type = 'cell.packed')                          AS packed
     FROM event_log
     WHERE event_type LIKE 'cell.%' AND entity_id IS NOT NULL AND run_id IS NOT NULL
     GROUP BY run_id, entity_id
+), run_uses AS (
+    SELECT run_id,
+           bool_or(event_type = 'cell.created') AS uses_created,
+           bool_or(event_type = 'cell.id_read') AS uses_id_read,
+           bool_or(event_type = 'cell.sorted')  AS uses_sorted
+    FROM event_log WHERE run_id IS NOT NULL AND event_type LIKE 'cell.%'
+    GROUP BY run_id
+), m AS (
+    SELECT c.*, array_remove(ARRAY[
+               CASE WHEN u.uses_created AND NOT c.has_created THEN 'created' END,
+               CASE WHEN u.uses_id_read AND NOT c.has_id_read THEN 'id_read' END,
+               CASE WHEN NOT c.has_test_end THEN 'test_end' END,
+               CASE WHEN (u.uses_sorted OR c.packed) AND NOT c.has_sorted AND NOT c.scrapped THEN 'sorted' END,
+               CASE WHEN NOT (c.packed OR c.scrapped) THEN 'packed_or_scrapped' END
+           ], NULL) AS missing
+    FROM c JOIN run_uses u USING (run_id)
 )
-SELECT c.run_id, r.purpose, c.cell_id, c.events, c.first_at, c.last_at, c.last_event,
-       array_remove(ARRAY[
-           CASE WHEN NOT c.has_created THEN 'created' END,
-           CASE WHEN NOT c.has_id_read THEN 'id_read' END,
-           CASE WHEN c.packed AND NOT c.has_test_end THEN 'test_end' END,
-           CASE WHEN NOT (c.packed OR c.scrapped) THEN 'packed_or_scrapped' END
-       ], NULL) AS missing
-FROM c JOIN sim_run r USING (run_id)
-WHERE (NOT c.has_created OR NOT c.has_id_read OR (c.packed AND NOT c.has_test_end)
-       OR NOT (c.packed OR c.scrapped))
-  AND (r.ended_at IS NOT NULL OR c.last_at < now() - interval '10 minutes');
+SELECT m.run_id, r.purpose, m.cell_id, m.events, m.first_at, m.last_at, m.last_event, m.missing
+FROM m JOIN sim_run r USING (run_id)
+WHERE cardinality(m.missing) > 0
+  AND (r.ended_at IS NOT NULL OR m.last_at < now() - interval '10 minutes');
 
 -- ── 수집기 상태 ──
 CREATE TABLE IF NOT EXISTS collector_health (
