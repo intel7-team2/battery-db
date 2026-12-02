@@ -10,6 +10,7 @@
 --   alarm.cleared   → 같은 run·code의 열린 알람에 cleared_at
 --                     같은 코드가 여러 개 열려 있으면 entity_id(셀·팩)가 같은 알람을 먼저, 그다음 가장 최근 것 (12/1)
 --   tray.loaded, pack.cell_placed → 09_pack_binding.sql project_pack_event() (12/2)
+--   cell.sorted, cell.packed      → 10_2a_lane_box.sql project_2a_lane_box() (12/2)
 --   그 밖 (hmi.command 등) → event_log에만 남김
 --
 -- 옮긴 기록은 event_projection에 남는다 (이벤트당 1행). 이미 옮긴 이벤트는 다시 옮기지 않으므로
@@ -106,6 +107,9 @@ BEGIN
 
     ELSIF e.event_type IN ('tray.loaded', 'pack.cell_placed') THEN
         RETURN project_pack_event(e);   -- 09_pack_binding.sql
+
+    ELSIF e.event_type IN ('cell.sorted', 'cell.packed') THEN
+        RETURN project_2a_lane_box(e);  -- 10_2a_lane_box.sql
     END IF;
     RETURN 'skip';
 END $$;
