@@ -33,7 +33,7 @@
 
 | # | 문제 | 어디 | 해결 방향 |
 |---|---|---|---|
-| C1 | `pack_slot.cell_id`가 NOT NULL + `cell` FK. 팩 라인은 셀 ID를 모름 (트레이 위치만) → **슬롯 1개도 못 씀** | `01_tables.sql` | 연결 3절 J2에서 결정. 그 전까지 `cell_id` NULL 허용 + `tray_id`, `tray_pos` 컬럼 |
+| C1 | `pack_slot.cell_id`가 NOT NULL + `cell` FK. 팩 라인은 셀 ID를 모름 (트레이 위치만) → **슬롯 1개도 못 씀** | `01_tables.sql` | **PR #7**: `cell_id` NULL 허용 + `tray_load_id`, `tray_pos`, `bind_method` |
 | C2 | `pack.job_id` → `work_order` NOT NULL, `pack.recipe_id` → `pack_recipe` NOT NULL. 둘 다 0행 | 시드 | 4셀 레시피 1개(+/− 배치)와 작업번호(D110) 받는 규칙을 시드·이벤트로 |
 | C3 | write:pack 키 없음 | API 키 파일 | 라인 PC용 키 발급 (`writer_pack`·scope는 있음) |
 | C4 | 팩 이벤트 반영 없음 (`08`은 2A만) | `08_event_projection.sql` | pack-collection.md 4절 이벤트 |
@@ -52,8 +52,8 @@
 | # | 문제 | 결정할 사람 | 메모 |
 |---|---|---|---|
 | J1 | 인계 단위가 다름: 2A 박스 4셀(등급별), PACK 트레이 12셀(+/−별) | DB + 2A 포장 + PACK | 트레이 = 박스 3개인지, 트레이 테이블을 새로 둘지 |
-| J2 | **2A 셀은 가상, PACK 셀은 실물.** 2A 셀이 물리적으로 PACK에 도착하지 않는다 | **Sean** | (a) 트레이 적재 때 DB가 출고된 2A 박스의 셀을 트레이 위치에 배정 (b) 실물 셀에 QR, 2A와 별개 (c) 추적은 트레이·박스 단위까지만 |
-| J3 | 극성: 2A는 방향을 기록 안 함, PACK은 +/− 트레이로 나눔 | DB | J2가 (a)면 배정할 때 `pack_slot.orientation`에 기록 |
+| J2 | **2A 셀은 가상, PACK 셀은 실물.** 2A 셀이 물리적으로 PACK에 도착하지 않는다 | **결정 (12/2)** | 트레이 적재 때 DB가 출고된 2A 박스의 셀을 트레이 위치에 배정. 트레이 QR이 기준점, `bind_method = 'assigned'`. **PR #7** (`09_pack_binding.sql`). 버린 안: 실물 셀 QR (2A 데이터와 안 이어짐), 트레이·박스 단위까지만 추적 |
+| J3 | 극성: 2A는 방향을 기록 안 함, PACK은 +/− 트레이로 나눔 | DB | PR #7: 트레이 방향을 `pack_slot.orientation`에 기록. + 트레이 = 1 가정, 팩 팀 확인 |
 | J4 | 공급 루프: 트레이 비면 (M302/M303) 요청 → 2A 박스 출고 → PACK 트레이 교체 확인 (M220/M221) | DB + 양 라인 | `supply_handoff`는 있음 (지금 4행은 fake run). 양쪽 이벤트 정의만 |
 | J5 | 팩 안 셀 등급 일치, 팩 단위 전압 편차 | DB | 2A의 목적(세트 편차 감소)이 팩까지 이어지는지 보여 주는 뷰 |
 | J6 | 셀 하나 끝까지 추적 뷰: 2A 검사 → 박스 → 인계 → 팩 슬롯 → 팩 검사 → 결과 | DB | `v_pack_trace` 확장. 최종 발표에서 공용 DB를 보여 줄 장면 |
