@@ -139,4 +139,5 @@ docs/
   README.md    이 문서
   schema.md    ERD, 테이블 정의, 상태 코드, 미정 항목 (11/20 초안)
   server.md    DB 서버 구성, 접속, 백업, 성능 (11/22)
+  pack-collection.md  팩 라인 수집 설계 초안: 이벤트, 끊김 대응, PLC 버퍼 (12/2)
 ```
