@@ -15,6 +15,7 @@ psql -h localhost -p 5433 -U battery -d battery -f schema/03_seed.sql
 psql -h localhost -p 5433 -U battery -d battery -f schema/test/smoke.sql   # 데이터 안 남김 (ROLLBACK)
 # 팩 트레이 배정 시험 (09, ROLLBACK): battery_test에서 schema/test/tray_binding.sql
 # 2A 레인·팔레트 시험 (10, ROLLBACK): battery_test에서 schema/test/lane_box.sql
+# 작업 지시 수명 주기 (12, 제안·합의 전): battery_test에만 12_work_order.sql 적용 후 schema/test/work_order.sql (ROLLBACK, 설계: work-order.md)
 # 화면 개발용 가짜 운전 1회 (purpose='fake', 셀 100개): schema/test/fake_run.sql / 지우기: fake_cleanup.sql
 ```
 

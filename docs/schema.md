@@ -262,8 +262,11 @@ design-notes의 "공급 인계" 규칙을 따른다. 같은 request_id로는 다
 | order_id | text FK | 주문 없이 시험하는 작업이면 null |
 | pack_type | smallint | 4 / 6 |
 | recipe_id | int FK | |
-| status | text | `queued` / `running` / `done` |
+| status | text | `queued` / `running` / `done` (12/9 제안: [work-order.md](work-order.md)의 10단계 상태로 바뀜, `12_work_order.sql`) |
 | created_at | timestamptz | |
+
+12/9 제안 (`12_work_order.sql`): `source`, `job_no`(PLC D110), `target_qty`, `priority`, `planned_start`/`planned_end`, `created_by`, `note` 추가.
+상태 이력 `work_order_event`, PLC 누계 `work_order_count`, 뷰 `v_work_order_progress` · `v_work_order_reconcile` · `v_work_order_timeline`.
 
 ### pallet
 
