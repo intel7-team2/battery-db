@@ -37,6 +37,14 @@ BEGIN
     EXCEPTION WHEN others THEN ok := true; END;
     IF NOT ok THEN RAISE EXCEPTION 'direct status update was allowed'; END IF;
 
+    -- 설정값(GUC)을 켜도 직접 수정은 막힌다 (리뷰 12/9: 예전 잠금 방식 우회)
+    ok := false;
+    BEGIN
+        PERFORM set_config('battery.work_order_transition', 'on', true);
+        UPDATE work_order SET status = 'closed' WHERE job_id = 'WO-T1';
+    EXCEPTION WHEN others THEN ok := true; END;
+    IF NOT ok THEN RAISE EXCEPTION 'status update with GUC was allowed'; END IF;
+
     -- 해제 → 계획 변경 (허용) → 되돌림 → 다시 해제
     INSERT INTO work_order_event (job_id, to_status, actor, occurred_at) VALUES ('WO-T1', 'released', 'tester', v_t0);
     UPDATE work_order SET target_qty = 4 WHERE job_id = 'WO-T1';
@@ -61,6 +69,15 @@ BEGIN
     SELECT count(*) INTO n FROM event_projection p JOIN event_log l USING (event_id)
      WHERE l.entity_id = 'WO-T2' AND l.event_type = 'job.loaded' AND p.error IS NOT NULL;
     IF n <> 1 THEN RAISE EXCEPTION 'second load not recorded as projection error'; END IF;
+
+    -- 다른 라인(2A)이 보낸 job.*는 반영하지 않는다
+    INSERT INTO event_log (event_id, source, station_code, event_type, entity_id, run_id, payload, occurred_at) VALUES
+      (gen_random_uuid(), '2A', 'PACK-R1', 'job.aborted', 'WO-T1', v_run, '{}', v_t0 + interval '6 min 30 s');
+    SELECT status INTO s FROM work_order WHERE job_id = 'WO-T1';
+    IF s <> 'loaded' THEN RAISE EXCEPTION 'job.* from 2A changed WO-T1: %', s; END IF;
+    SELECT p.target INTO s FROM event_projection p JOIN event_log l USING (event_id)
+     WHERE l.source = '2A' AND l.event_type = 'job.aborted' AND l.run_id = v_run;
+    IF s IS DISTINCT FROM 'skip: source 2A' THEN RAISE EXCEPTION '2A job event target: %', s; END IF;
 
     -- 시작
     INSERT INTO event_log (event_id, source, station_code, event_type, entity_id, run_id, payload, occurred_at) VALUES

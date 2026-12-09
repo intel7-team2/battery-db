@@ -57,7 +57,7 @@
 
 ## 4. 라인 이벤트 (`job.*`)
 
-`source = 'PACK'`, `entity_id = job_id` (없으면 payload `job_no`로 찾음).
+`source = 'PACK'`만 반영한다 (다른 라인이 보낸 `job.*`는 `skip`). `entity_id = job_id` (없으면 payload `job_no`로 찾음).
 
 | event_type | 상태 | payload |
 |---|---|---|
@@ -72,6 +72,9 @@
 | `job.counts` | 그대로 | 위 누계만 (중간 기록) |
 
 허용되지 않는 전이(예: 두 번째 작업 `job.loaded`)는 이벤트는 저장되고 `event_projection.error`에 사유가 남는다 (`v_projection_errors`).
+한 번 옮긴(또는 실패한) 이벤트는 자동으로 다시 옮기지 않는다. 다시 옮기는 법은 `12_work_order.sql` 머리말.
+
+**적용:** 합의 전에는 `battery_test`에서만. 운영 적용은 깨는 변경(옛 상태값, status 직접 수정 막힘)이라 팩 팀 코드와 같이 바꾼다.
 
 ## 5. 뷰 (MES·Grafana)
 

@@ -19,8 +19,15 @@
 --   job.counts     PLC 누계만 기록 (상태 그대로): processed, ok, vision_ng, voltage_ng
 -- MES 화면 쪽 (생성·해제·취소·마감)은 work_order / work_order_event에 직접 넣는다 (writer_pack, 나중에 API).
 --
--- 적용: sudo -u postgres psql -d battery -f schema/12_work_order.sql   (08 뒤, 여러 번 돌려도 됨)
--- 08_event_projection.sql도 다시 돌려 job.* 이벤트를 여기로 넘기게 한다.
+-- ※ 제안 단계. 팀 합의 전에는 운영 DB(battery)에 적용하지 않는다. battery_test에서만:
+--   sudo -u postgres psql -d battery_test -f schema/12_work_order.sql   (08 뒤, 여러 번 돌려도 됨)
+-- 깨는 변경: 옛 status 값(queued·running·done)과 status 직접 UPDATE가 막힌다.
+-- 운영에 적용하기 전 확인: SELECT status, count(*) FROM work_order GROUP BY 1;
+--   (running이 2개 이상이면 "작업 하나만" 인덱스를 만들 수 없어 멈춘다. 먼저 정리)
+-- 08은 12가 없으면 job.* 이벤트를 'skip'으로 남긴다. 12를 나중에 적용했다면 그 이벤트를 다시 옮긴다:
+--   DELETE FROM event_projection p USING event_log l
+--    WHERE l.event_id = p.event_id AND l.event_type LIKE 'job.%' AND (p.error IS NOT NULL OR p.target LIKE 'skip%');
+--   SELECT project_events();
 
 BEGIN;
 
@@ -74,7 +81,8 @@ CREATE TABLE IF NOT EXISTS work_order_transition (
     action      text NOT NULL,     -- ISA-95 메서드 이름에 맞춤 (Start = release, RevokeStart = revoke …)
     PRIMARY KEY (from_status, to_status)
 );
-INSERT INTO work_order_transition (from_status, to_status, action) VALUES
+-- 이 표는 이력이 아니라 설정이다. 다시 돌리면 아래 목록과 똑같이 맞춘다 (빠진 전이는 지움)
+WITH v (from_status, to_status, action) AS (VALUES
     ('created',   'released',  'release'),
     ('released',  'created',   'revoke'),
     ('created',   'cancelled', 'cancel'),
@@ -94,7 +102,13 @@ INSERT INTO work_order_transition (from_status, to_status, action) VALUES
     ('held',      'aborted',   'abort'),
     ('suspended', 'aborted',   'abort'),
     ('completed', 'closed',    'close')
-ON CONFLICT DO NOTHING;
+), del AS (
+    DELETE FROM work_order_transition w
+     WHERE NOT EXISTS (SELECT 1 FROM v WHERE v.from_status = w.from_status AND v.to_status = w.to_status)
+)
+INSERT INTO work_order_transition (from_status, to_status, action)
+SELECT from_status, to_status, action FROM v
+ON CONFLICT (from_status, to_status) DO UPDATE SET action = EXCLUDED.action;
 
 -- ── 3. 상태 이력 ────────────────────────────────────────────────────
 
@@ -132,9 +146,10 @@ BEGIN
     IF cur IS NULL THEN
         RAISE EXCEPTION 'work_order % not found', NEW.job_id;
     END IF;
-    IF NEW.from_status IS NULL AND NEW.to_status = 'created' AND cur = 'created'
+    -- 첫 기록 (생성, 또는 12 이전부터 있던 작업의 현재 상태): 상태는 그대로
+    IF NEW.from_status IS NULL AND NEW.to_status = cur
        AND NOT EXISTS (SELECT 1 FROM work_order_event WHERE job_id = NEW.job_id) THEN
-        RETURN NEW;                                   -- 생성 기록
+        RETURN NEW;
     END IF;
     IF NEW.from_status IS NOT NULL AND NEW.from_status <> cur THEN
         RAISE EXCEPTION 'work_order %: expected status %, is %', NEW.job_id, NEW.from_status, cur;
@@ -143,9 +158,7 @@ BEGIN
         RAISE EXCEPTION 'work_order %: % → % not allowed', NEW.job_id, cur, NEW.to_status;
     END IF;
     NEW.from_status := cur;
-    PERFORM set_config('battery.work_order_transition', 'on', true);
-    UPDATE work_order SET status = NEW.to_status WHERE job_id = NEW.job_id;
-    PERFORM set_config('battery.work_order_transition', 'off', true);
+    UPDATE work_order SET status = NEW.to_status WHERE job_id = NEW.job_id;   -- work_order_guard가 트리거 안에서 온 것만 허용
     RETURN NEW;
 END $$;
 
@@ -175,8 +188,9 @@ BEGIN
         END IF;
         RETURN NEW;
     END IF;
-    IF NEW.status IS DISTINCT FROM OLD.status
-       AND coalesce(current_setting('battery.work_order_transition', true), 'off') <> 'on' THEN
+    -- 트리거 깊이 1 = 사람·프로그램이 직접 한 UPDATE. work_order_event_apply 안에서 온 UPDATE는 2 이상
+    -- (설정값(GUC)은 누구나 바꿀 수 있어 잠금으로 쓰지 않는다)
+    IF NEW.status IS DISTINCT FROM OLD.status AND pg_trigger_depth() < 2 THEN
         RAISE EXCEPTION 'change work_order.status by inserting into work_order_event';
     END IF;
     IF OLD.status NOT IN ('created', 'released')
@@ -205,6 +219,12 @@ DROP TRIGGER IF EXISTS work_order_created ON work_order;
 CREATE TRIGGER work_order_created AFTER INSERT ON work_order
     FOR EACH ROW EXECUTE FUNCTION work_order_created();
 
+-- 12 이전부터 있던 작업: 현재 상태를 첫 기록으로 (다시 돌려도 한 번만)
+INSERT INTO work_order_event (job_id, from_status, to_status, actor, occurred_at)
+SELECT w.job_id, NULL, w.status, 'migration', w.created_at
+  FROM work_order w
+ WHERE NOT EXISTS (SELECT 1 FROM work_order_event e WHERE e.job_id = w.job_id);
+
 -- ── 4. 라인 이벤트 (job.*) → 상태·누계 ─────────────────────────────
 
 CREATE OR REPLACE FUNCTION project_job_event(e event_log) RETURNS text
@@ -214,6 +234,8 @@ DECLARE
     v_job  text := e.entity_id;
     v_to   text;
 BEGIN
+    -- 작업 지시는 팩 라인 것. 다른 라인 수집기가 보낸 job.*는 반영하지 않는다 (한 테이블 한 팀)
+    IF e.source IS DISTINCT FROM 'PACK' THEN RETURN 'skip: source ' || coalesce(e.source, 'null'); END IF;
     IF v_job IS NULL AND p ? 'job_no' THEN
         SELECT job_id INTO v_job FROM work_order
          WHERE job_no = (p->>'job_no')::integer AND status NOT IN ('closed', 'aborted', 'cancelled');

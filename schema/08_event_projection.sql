@@ -113,6 +113,9 @@ BEGIN
         RETURN project_2a_lane_box(e);  -- 10_2a_lane_box.sql
 
     ELSIF e.event_type LIKE 'job.%' THEN
+        IF to_regprocedure('project_job_event(event_log)') IS NULL THEN
+            RETURN 'skip: 12_work_order not applied';   -- 적용 뒤 다시 옮기는 법: 12 머리말
+        END IF;
         RETURN project_job_event(e);    -- 12_work_order.sql
     END IF;
     RETURN 'skip';
