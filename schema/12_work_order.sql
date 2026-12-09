@@ -237,8 +237,10 @@ BEGIN
     -- 작업 지시는 팩 라인 것. 다른 라인 수집기가 보낸 job.*는 반영하지 않는다 (한 테이블 한 팀)
     IF e.source IS DISTINCT FROM 'PACK' THEN RETURN 'skip: source ' || coalesce(e.source, 'null'); END IF;
     IF v_job IS NULL AND p ? 'job_no' THEN
+        -- 번호는 돌아가며 다시 쓰므로 이벤트 시각에 그 번호를 가진 가장 최근 작업 (나중에 다시 옮겨도 같은 작업)
         SELECT job_id INTO v_job FROM work_order
-         WHERE job_no = (p->>'job_no')::integer AND status NOT IN ('closed', 'aborted', 'cancelled');
+         WHERE job_no = (p->>'job_no')::integer AND created_at <= e.occurred_at
+         ORDER BY created_at DESC LIMIT 1;
     END IF;
     IF v_job IS NULL THEN RETURN 'skip: no job'; END IF;
     IF NOT EXISTS (SELECT 1 FROM work_order WHERE job_id = v_job) THEN
@@ -347,6 +349,10 @@ ALTER VIEW  v_work_order_timeline  OWNER TO battery;
 ALTER FUNCTION work_order_event_apply()   OWNER TO battery;
 ALTER FUNCTION work_order_created()       OWNER TO battery;
 ALTER FUNCTION project_job_event(event_log) OWNER TO battery;
+-- SECURITY DEFINER라 누구나 부르면 work_order를 바꿀 수 있다. 트리거 경로(project_event, battery 소유)만 쓴다
+REVOKE ALL ON FUNCTION project_job_event(event_log) FROM PUBLIC;
+REVOKE ALL ON FUNCTION work_order_event_apply()     FROM PUBLIC;
+REVOKE ALL ON FUNCTION work_order_created()         FROM PUBLIC;
 
 GRANT SELECT ON work_order_transition, work_order_event, work_order_count,
                 v_work_order_progress, v_work_order_reconcile, v_work_order_timeline

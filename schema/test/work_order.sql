@@ -26,8 +26,8 @@ BEGIN
     INSERT INTO pack_recipe (pack_type, version, note) VALUES (4, 998, 'work-order test') RETURNING recipe_id INTO v_rec;
 
     -- 생성: 생성 기록이 자동으로 1행
-    INSERT INTO work_order (job_id, source, pack_type, recipe_id, target_qty, created_by)
-    VALUES ('WO-T1', 'manual', 4, v_rec, 3, 'tester') RETURNING job_no INTO v_no1;
+    INSERT INTO work_order (job_id, source, pack_type, recipe_id, target_qty, created_by, created_at)
+    VALUES ('WO-T1', 'manual', 4, v_rec, 3, 'tester', v_t0 - interval '10 min') RETURNING job_no INTO v_no1;
     SELECT count(*) INTO n FROM work_order_event WHERE job_id = 'WO-T1' AND to_status = 'created' AND from_status IS NULL;
     IF n <> 1 THEN RAISE EXCEPTION 'created event: % rows', n; END IF;
 
@@ -52,7 +52,7 @@ BEGIN
     UPDATE work_order SET target_qty = 3 WHERE job_id = 'WO-T1';
     INSERT INTO work_order_event (job_id, to_status, actor, occurred_at) VALUES ('WO-T1', 'released', 'tester', v_t0 + interval '2 min');
 
-    INSERT INTO work_order (job_id, source, pack_type, recipe_id, target_qty) VALUES ('WO-T2', 'test', 4, v_rec, 2);
+    INSERT INTO work_order (job_id, source, pack_type, recipe_id, target_qty, created_at) VALUES ('WO-T2', 'test', 4, v_rec, 2, v_t0 - interval '5 min');
     INSERT INTO work_order_event (job_id, to_status, occurred_at) VALUES ('WO-T2', 'released', v_t0 + interval '3 min');
 
     -- 라인이 WO-T1을 받음: entity_id 없이 job_no로
