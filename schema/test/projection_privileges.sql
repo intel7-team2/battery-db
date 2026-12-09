@@ -11,6 +11,9 @@ BEGIN;
 DO $$
 DECLARE r record; bad text := '';
 BEGIN
+    IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('reader', 'grafana', 'writer_2a', 'writer_pack')) <> 4 THEN
+        RAISE EXCEPTION 'roles missing: run 04_roles.sql first';
+    END IF;
     FOR r IN SELECT p.oid::regprocedure AS fn, u.rolname
                FROM pg_proc p
                JOIN pg_namespace n ON n.oid = p.pronamespace AND n.nspname = 'public'
