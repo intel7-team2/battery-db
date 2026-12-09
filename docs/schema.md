@@ -312,6 +312,18 @@ design-notes의 "공급 인계" 규칙을 따른다. 같은 request_id로는 다
 
 빈칸 재작업으로 셀을 바꾸면 이 행을 고친다. 바뀌기 전 기록은 event_log에 남는다.
 
+`schema/09_pack_binding.sql`(12/2)에서 `cell_id`를 null 허용으로 바꾸고 `tray_load_id`, `tray_pos`, `bind_method`(`assigned` / `read` / `unbound`)를 추가했다.
+2A 셀은 실물로 팩 라인에 오지 않으므로, 실물 트레이를 올릴 때 DB가 출고 가능한 2A 셀을 트레이 칸에 배정하고(`tray_load`, `tray_load_slot`) R1이 집은 칸으로 슬롯의 2A 셀을 정한다.
+
+**실물 셀 ID 추가 (12/9 결정, 스키마 미적용)**: 실물 셀마다 영구 QR(예: `P001`)을 붙이고 R1이 집은 뒤 웹캠 스테이션에서 읽는다 (pack-production `docs/process.md` "셀 ID 확인").
+실물 셀은 run마다 다시 쓰고 2A 셀은 run마다 새로 생기므로 **2A cell_id를 라벨에 넣지 않는다.** 2A 연결은 지금처럼 트레이 배정(`assigned`)으로 둔다.
+
+| 제안 | 내용 |
+|---|---|
+| `pack_slot.phys_cell_id text` | 스캔으로 읽은 실물 셀 ID. 스캔 없이 넣었으면 null |
+| `phys_cell` 테이블 | `phys_cell_id text PK`, `active boolean`, `note`. 등록된 라벨 목록 (`unknown_cell` 판정용) |
+| `bind_method` | 그대로 둔다. `read`는 "라벨에서 2A cell_id를 읽음"이라는 뜻으로 남겨 두지만 이 결정으로는 쓰지 않는다 |
+
 ### pack_inspection: 검사 1회에 1행
 
 | 컬럼 | 형식 | 설명 |
@@ -367,9 +379,11 @@ run 단위 뷰에는 `purpose`가 있고, 관제 화면·알림은 `purpose <> '
 
 ## 정해야 할 것
 
-- [ ] 셀 ID 형식: 2A 일련번호(32비트)와 실물 셀 QR을 같은 컬럼에 둘지
-- [ ] 2A 가상 셀과 팩 라인 실물 셀의 관계 (실물 셀 QR과 가상 셀 ID를 잇는 테이블이 필요한지)
-- [ ] 셀 박스 두 개가 방향별인지 등급별인지 (cell_box에 컬럼을 추가할지)
+- [x] 2A 가상 셀과 팩 라인 실물 셀의 관계: 트레이 적재 때 DB가 배정 (12/2, `09_pack_binding.sql`)
+- [x] 셀 ID 형식: 2A cell_id와 실물 셀 ID를 **따로** 둔다. 실물 셀은 영구 QR, 2A ID는 배정 (12/9)
+- [x] 팩 라인 셀 공급 두 개: + / − **방향별 트레이** (각 12칸). 2A `cell_box`는 그대로 등급별
+- [ ] `pack_slot.phys_cell_id`, `phys_cell` 추가와 `pack.cell_placed` 투영 수정 (아래 "팩 라인 이벤트")
+- [ ] R1 배출 기록을 event_log로만 둘지, 조회용 테이블을 따로 만들지
 - [ ] digital-twin-b가 쓰는 테이블이 있는지
 - [ ] 수집기 구조: 라인마다 테이블에 직접 쓸지, event_log만 쓰고 한 곳에서 테이블로 풀지
 - [ ] 계정(라인별 쓰기 권한 분리), 백업
@@ -389,3 +403,16 @@ run 단위 뷰에는 `purpose`가 있고, 관제 화면·알림은 `purpose <> '
 
 - 이벤트마다 `event_projection`에 결과 1행. 실패해도 이벤트 저장은 막지 않고 `error`에 사유 → `v_projection_errors`
 - 트리거 전에 들어온 이벤트: `SELECT project_events();` (가짜 run 제외, 이미 옮긴 것은 건너뜀)
+
+## 7. 팩 라인 이벤트 (`schema/09_pack_binding.sql` + 12/9 제안)
+
+| 이벤트 | entity_id | payload | 상태 |
+|---|---|---|---|
+| `tray.loaded` | 트레이 QR | `orientation` (1 + 위, 2 − 위), `capacity` (기본 12) | 적용됨. `tray_load` 1행 + 2A 셀 배정 |
+| `pack.cell_placed` | 팩 ID | `slot`, `orientation`, `tray_pos` | 적용됨. `pack_slot` 1행, 배정된 2A 셀 `in_pack` |
+| `pack.cell_placed` 추가 필드 | | `phys_cell_id`, `scan_attempts` | **제안.** 투영이 `pack_slot.phys_cell_id`에 넣도록 수정 필요 |
+| `pack.cell_scan_failed` | 팩 ID | `orientation`, `tray_pos`, `attempts` (미판독이라 실물 ID 없음) | **제안.** event_log에만 |
+| `pack.cell_rejected` | 실물 셀 ID | `reason` (`unknown_cell` / `duplicate` / `wrong_orientation`), `orientation`, `tray_pos`, `pack_id` | **제안.** event_log에만 |
+
+- 셀을 배출하면 R1은 같은 트레이의 다음 칸을 집는다. 배출된 칸에 배정된 2A 셀은 `in_pack`이 되지 않고 남는다.
+- 등급·LOT 보류는 스캔에서 보지 않는다. `assign_tray()`가 출고 가능한 박스만 배정한다.
