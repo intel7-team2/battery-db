@@ -11,10 +11,11 @@ SQL 스키마는 [`schema/`](../schema/)에 있다 (11/23 초안, 팀 합의 전
 psql -h localhost -p 5433 -U battery -d battery -f schema/01_tables.sql
 psql -h localhost -p 5433 -U battery -d battery -f schema/02_views.sql
 psql -h localhost -p 5433 -U battery -d battery -f schema/03_seed.sql
-# 04_roles.sql, 05_api.sql, 06_collector.sql, 07_scada_views.sql, 08_event_projection.sql, 09_pack_binding.sql, 10_2a_lane_box.sql은 관리자가 VM에서 postgres 계정으로
+# 04_roles.sql, 05_api.sql, 06_collector.sql, 07_scada_views.sql, 08_event_projection.sql, 09_pack_binding.sql, 10_2a_lane_box.sql, 12_work_order.sql(제안)은 관리자가 VM에서 postgres 계정으로
 psql -h localhost -p 5433 -U battery -d battery -f schema/test/smoke.sql   # 데이터 안 남김 (ROLLBACK)
 # 팩 트레이 배정 시험 (09, ROLLBACK): battery_test에서 schema/test/tray_binding.sql
 # 2A 레인·팔레트 시험 (10, ROLLBACK): battery_test에서 schema/test/lane_box.sql
+# 작업 지시 수명 주기 시험 (12, ROLLBACK): battery_test에서 schema/test/work_order.sql (설계: work-order.md)
 # 화면 개발용 가짜 운전 1회 (purpose='fake', 셀 100개): schema/test/fake_run.sql / 지우기: fake_cleanup.sql
 ```
 
