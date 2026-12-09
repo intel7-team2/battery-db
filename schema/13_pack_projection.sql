@@ -15,7 +15,13 @@
 --
 -- 상태는 앞으로만 간다: identified → assembling → assembled → lidded → tested → sorted.
 -- 늦게 온 이벤트가 상태를 되돌리지 않는다. rework·scrapped인 팩은 상태를 바꾸지 않는다.
--- 팩이 없는데 온 이벤트(pack.identified가 아직 안 옴)는 error로 남는다. 다시 옮기는 법은 12 머리말과 같다.
+-- 팩이 없는데 온 이벤트(pack.identified가 아직 안 옴)는 error로 남는다.
+-- 작업은 이벤트 시각 기준으로 찾는다 (그때 라인에 올라가 있던 작업). 나중에 다시 옮겨도 같은 작업에 붙는다.
+--
+-- 13 적용 전에 들어왔거나 error로 남은 팩 이벤트 다시 옮기기 (pack.cell_placed 포함, 09가 받음):
+--   DELETE FROM event_projection p USING event_log l
+--    WHERE l.event_id = p.event_id AND l.event_type LIKE 'pack.%' AND (p.error IS NOT NULL OR p.target LIKE 'skip%');
+--   SELECT project_events();
 --
 -- ※ 제안 단계. 합의 전에는 battery_test에서만:
 --   sudo -u postgres psql -d battery_test -f schema/13_pack_projection.sql   (12 뒤, 여러 번 돌려도 됨)
@@ -45,6 +51,13 @@ ALTER TABLE pack_inspection ADD CONSTRAINT pack_inspection_ng_reason_check CHECK
     'cell_count', 'polarity', 'low_confidence',                                -- 조립 비전 101 102 103
     'lid_missing', 'lid_lifted', 'lid_orientation',                            -- 뚜껑 비전 201 202 203
     'voltage_open', 'other'));                                                 -- 전압 측정 안 됨, 999
+-- 재작업 사유는 검사 NG 사유와 같은 목록 (docs/schema.md rework)
+ALTER TABLE rework DROP CONSTRAINT IF EXISTS rework_reason_check;
+ALTER TABLE rework ADD CONSTRAINT rework_reason_check CHECK (reason IN (
+    'empty_slot', 'wrong_orientation', 'voltage_low', 'voltage_high',
+    'cell_count', 'polarity', 'low_confidence',
+    'lid_missing', 'lid_lifted', 'lid_orientation',
+    'voltage_open', 'other'));
 
 -- ── 3. 이벤트 → 테이블 ─────────────────────────────────────────────
 
@@ -98,10 +111,18 @@ BEGIN
             IF NOT FOUND THEN RAISE EXCEPTION 'unknown job %', p->>'job_id'; END IF;
         ELSIF p ? 'job_no' THEN
             SELECT * INTO v_job FROM work_order
-             WHERE job_no = (p->>'job_no')::integer AND status NOT IN ('closed', 'aborted', 'cancelled');
-            IF NOT FOUND THEN RAISE EXCEPTION 'no open job with job_no %', p->>'job_no'; END IF;
+             WHERE job_no = (p->>'job_no')::integer AND created_at <= e.occurred_at
+             ORDER BY created_at DESC LIMIT 1;
+            IF NOT FOUND THEN RAISE EXCEPTION 'no job with job_no % at %', p->>'job_no', e.occurred_at; END IF;
         ELSE
-            SELECT * INTO v_job FROM work_order WHERE status IN ('loaded', 'running', 'held', 'suspended');
+            -- 이벤트 시각에 라인에 올라가 있던 작업: 그 시각 이전 마지막 상태가 loaded·running·held·suspended
+            SELECT w.* INTO v_job
+              FROM work_order w
+              JOIN LATERAL (SELECT x.to_status, x.occurred_at FROM work_order_event x
+                             WHERE x.job_id = w.job_id AND x.occurred_at <= e.occurred_at
+                             ORDER BY x.occurred_at DESC, x.id DESC LIMIT 1) last ON true
+             WHERE last.to_status IN ('loaded', 'running', 'held', 'suspended')
+             ORDER BY last.occurred_at DESC LIMIT 1;
         END IF;
         v_type := coalesce(nullif(p->>'pack_type', '')::smallint, v_job.pack_type, 4);
         v_rec  := v_job.recipe_id;
@@ -198,7 +219,9 @@ ALTER FUNCTION pack_status_rank(text)             OWNER TO battery;
 ALTER FUNCTION pack_advance(text, text)           OWNER TO battery;
 ALTER FUNCTION pack_result(jsonb)                 OWNER TO battery;
 ALTER FUNCTION project_pack_line_event(event_log) OWNER TO battery;
-REVOKE ALL ON FUNCTION pack_advance(text, text) FROM PUBLIC;
+-- SECURITY DEFINER라 누구나 부르면 팩 테이블에 쓸 수 있다. 트리거 경로(project_event, battery 소유)만 쓴다
+REVOKE ALL ON FUNCTION pack_advance(text, text)           FROM PUBLIC;
+REVOKE ALL ON FUNCTION project_pack_line_event(event_log) FROM PUBLIC;
 ALTER VIEW v_pack_summary OWNER TO battery;
 GRANT SELECT ON v_pack_summary TO reader, writer_2a, writer_pack;
 

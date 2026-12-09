@@ -288,7 +288,7 @@ design-notes의 "공급 인계" 규칙을 따른다. 같은 request_id로는 다
 | 컬럼 | 형식 | 설명 |
 |---|---|---|
 | pack_id | text PK | 팔레트 QR을 읽을 때 부여 |
-| job_id | text FK | |
+| job_id | text FK | 작업 지시. 13(제안)부터 null 가능: 작업 없이 돈 팩 (MES 쓰기 전 시운전) |
 | pallet_id | text FK | |
 | pack_type | smallint | 4 / 6 |
 | recipe_id | int FK | |
@@ -321,15 +321,17 @@ design-notes의 "공급 인계" 규칙을 따른다. 같은 request_id로는 다
 |---|---|---|
 | id | bigserial PK | |
 | pack_id | text FK | |
-| kind | text | `assembly_vision` / `voltage` |
+| kind | text | `assembly_vision` (PACK-VIS1, R1 뒤) / `lid_vision` (PACK-VIS2, R2 뒤, 13 제안) / `voltage` |
 | station_code | text FK | |
 | attempt | smallint | 1부터. 재작업 뒤 다시 검사하면 +1 |
 | result | text | `OK` / `NG` |
-| ng_reason | text | `empty_slot` / `wrong_orientation` / `voltage_low` / `voltage_high` |
+| ng_reason | text | 초안 `empty_slot` / `wrong_orientation` / `voltage_low` / `voltage_high`. 13(제안) 추가: 조립 비전 `cell_count`(101) `polarity`(102) `low_confidence`(103), 뚜껑 비전 `lid_missing`(201) `lid_lifted`(202) `lid_orientation`(203), `voltage_open`, `other`(999) |
+| ng_code | smallint | 비전이 보낸 원래 코드 (13 제안) |
 | ng_slot | smallint | 조립 NG가 난 슬롯 번호 |
 | pack_voltage_mv | int | 전압 검사에만 |
 | method | text | 전압 검사 방식 `A_probe` / `B_rig` |
 | inspected_at | timestamptz | |
+| event_id | uuid | 이 행을 만든 이벤트 (13 제안) |
 
 ### rework
 
@@ -337,7 +339,7 @@ design-notes의 "공급 인계" 규칙을 따른다. 같은 request_id로는 다
 |---|---|---|
 | id | bigserial PK | |
 | pack_id | text FK | |
-| reason | text | pack_inspection.ng_reason과 같은 값 |
+| reason | text | pack_inspection.ng_reason과 같은 목록 (13이 CHECK도 같이 맞춤) |
 | started_at, finished_at | timestamptz | |
 | result | text | `fixed` / `failed` |
 
