@@ -16,6 +16,8 @@ psql -h localhost -p 5433 -U battery -d battery -f schema/test/smoke.sql   # 데
 # 팩 트레이 배정 시험 (09, ROLLBACK): battery_test에서 schema/test/tray_binding.sql
 # 2A 레인·팔레트 시험 (10, ROLLBACK): battery_test에서 schema/test/lane_box.sql
 # SECURITY DEFINER 함수 직접 호출 권한 시험 (08·09·10, ROLLBACK): battery_test에서 schema/test/projection_privileges.sql
+# 작업 지시 수명 주기 (12, 제안·합의 전): battery_test에만 12_work_order.sql 적용 후 schema/test/work_order.sql (ROLLBACK, 설계: work-order.md)
+# 팩 이벤트 반영 (13, 제안·합의 전, 12 위): battery_test에만 13_pack_projection.sql 적용 후 schema/test/pack_projection.sql (ROLLBACK)
 # 화면 개발용 가짜 운전 1회 (purpose='fake', 셀 100개): schema/test/fake_run.sql / 지우기: fake_cleanup.sql
 ```
 
