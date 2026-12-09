@@ -165,6 +165,11 @@ ALTER FUNCTION project_event_safe(event_log) OWNER TO battery;
 ALTER FUNCTION event_log_project()           OWNER TO battery;
 ALTER FUNCTION project_events(integer)       OWNER TO battery;
 REVOKE ALL ON FUNCTION project_events(integer) FROM PUBLIC;
+-- SECURITY DEFINER(battery 권한)로 돈다. 누구나 부를 수 있으면 reader·grafana·다른 라인도 아무 이벤트를 만들어
+-- 셀·알람·팩 테이블에 쓸 수 있다. event_log 트리거 경로(battery 소유 함수끼리)만 쓴다 (12/9)
+REVOKE ALL ON FUNCTION project_event(event_log)      FROM PUBLIC;
+REVOKE ALL ON FUNCTION project_event_safe(event_log) FROM PUBLIC;
+REVOKE ALL ON FUNCTION event_log_project()           FROM PUBLIC;
 
 GRANT SELECT ON event_projection TO reader, writer_2a, writer_pack;
 
