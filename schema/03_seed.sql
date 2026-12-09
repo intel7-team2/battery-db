@@ -24,12 +24,12 @@ INSERT INTO station (station_code, line, name, kind, lane, sort_order) VALUES
     ('2A-OUT',  '2A', '박스 배출 (팩 라인)', 'handoff',  NULL, 90)
 ON CONFLICT (station_code) DO NOTHING;
 
--- 팩 라인 (docs/schema.md 목록 그대로. 이름·종류는 팩 팀이 고칠 것)
+-- 팩 라인. 공정 순서 R1 → VIS1(조립 비전) → R2(뚜껑) → VIS2(뚜껑 비전) → VT → R3 (12/9, 13_pack_projection.sql이 기존 DB도 맞춤)
 INSERT INTO station (station_code, line, name, kind, lane, sort_order) VALUES
-    ('PACK-VIS1', 'PACK', '팔레트 비전',   'vision',   NULL, 110),
+    ('PACK-VIS1', 'PACK', '조립 비전',     'vision',   NULL, 125),
     ('PACK-R1',   'PACK', '셀 삽입 로봇',  'robot',    NULL, 120),
-    ('PACK-VIS2', 'PACK', '조립 비전',     'vision',   NULL, 130),
-    ('PACK-R2',   'PACK', '로봇 2',        'robot',    NULL, 140),
+    ('PACK-VIS2', 'PACK', '뚜껑 비전',     'vision',   NULL, 145),
+    ('PACK-R2',   'PACK', '뚜껑 로봇',     'robot',    NULL, 140),
     ('PACK-VT',   'PACK', '팩 전압 검사',  'tester',   NULL, 150),
     ('PACK-R3',   'PACK', '분류 로봇',     'robot',    NULL, 160)
 ON CONFLICT (station_code) DO NOTHING;

@@ -388,6 +388,10 @@ run 단위 뷰에는 `purpose`가 있고, 관제 화면·알림은 `purpose <> '
 | `cell.test_end` | `cell` (없으면 만듦, 등급·상태) + `cell_inspection` (electrical). `result_code` 1 A · 2 B · 3 C · 5 재측정 · 9 NG. 0이나 없으면 건너뜀. `ir_mohm` 0은 못 잰 것으로 null |
 | `alarm.raised` | `alarm` (EMERGENCY·HIGH → 3, MEDIUM → 2, 그 밖 → 1) |
 | `alarm.acked` / `alarm.cleared` | 같은 run·code의 열린 알람. 여러 개면 entity_id(셀·팩)가 같은 것 → 가장 최근 것. 열린 알람이 없으면 `skip: no open alarm` |
+| `job.*` (제안, `12_work_order.sql`) | `work_order_event` (상태 전이) + `work_order_count` (PLC 누계). [work-order.md](work-order.md) |
+| `pack.identified` (제안, `13_pack_projection.sql`) | `pack` 1행. 작업은 payload `job_id`/`job_no` → 라인에 올라간 작업 → 없으면 null |
+| `pack.inspected` | `pack_inspection` `assembly_vision` (PACK-VIS1) / `lid_vision` (PACK-VIS2). `ng_code` 101·102·103·201·202·203·999 → `ng_reason` |
+| `pack.lidded` · `pack.voltage` · `pack.sorted` | `pack.status` (앞으로만), 전압 `pack_inspection` `voltage`, 분류 `final_result`·`destination`·`completed_at`. 뷰 `v_pack_summary` |
 | 그 밖 (`hmi.command` 등) | `event_log`에만 |
 
 - 이벤트마다 `event_projection`에 결과 1행. 실패해도 이벤트 저장은 막지 않고 `error`에 사유 → `v_projection_errors`

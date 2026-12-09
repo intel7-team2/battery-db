@@ -12,6 +12,8 @@
 --   tray.loaded, pack.cell_placed → 09_pack_binding.sql project_pack_event() (12/2)
 --   cell.sorted, cell.packed      → 10_2a_lane_box.sql project_2a_lane_box() (12/2)
 --   job.*                         → 12_work_order.sql project_job_event() (12/9, 작업 지시 상태·PLC 누계)
+--   pack.identified · inspected · lidded · voltage · sorted
+--                                 → 13_pack_projection.sql project_pack_line_event() (12/9, 팩·팩 검사)
 --   그 밖 (hmi.command 등) → event_log에만 남김
 --
 -- 옮긴 기록은 event_projection에 남는다 (이벤트당 1행). 이미 옮긴 이벤트는 다시 옮기지 않으므로
@@ -117,6 +119,12 @@ BEGIN
             RETURN 'skip: 12_work_order not applied';   -- 적용 뒤 다시 옮기는 법: 12 머리말
         END IF;
         RETURN project_job_event(e);    -- 12_work_order.sql
+
+    ELSIF e.event_type IN ('pack.identified', 'pack.inspected', 'pack.lidded', 'pack.voltage', 'pack.sorted') THEN
+        IF to_regprocedure('project_pack_line_event(event_log)') IS NULL THEN
+            RETURN 'skip: 13_pack_projection not applied';
+        END IF;
+        RETURN project_pack_line_event(e);   -- 13_pack_projection.sql
     END IF;
     RETURN 'skip';
 END $$;
