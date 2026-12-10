@@ -138,3 +138,38 @@ async def pack_trace(pack_id: str):
     if not rows:
         raise HTTPException(404, "pack not found")
     return rows
+
+
+# ── 작업 지시 (schema/12_work_order.sql, 제안) ─────────────
+
+WorkOrderStatus = Literal["created", "released", "loaded", "running", "held", "suspended",
+                          "completed", "closed", "aborted", "cancelled"]
+
+
+@router.get("/work-orders")
+async def work_orders(status: list[WorkOrderStatus] | None = Query(None),
+                      limit: int = Query(50, ge=1, le=500)):
+    """작업 목록 + 진행 (v_work_order_progress). `status=released`를 여러 번 주면 그 상태들만.
+    순서: 우선순위 높은 것 → 계획 시작 → 생성 순. 라인이 다음에 올릴 작업은 `?status=released`의 첫 행."""
+    return await db.fetch(
+        """SELECT * FROM v_work_order_progress
+            WHERE $1::text[] IS NULL OR status = ANY($1)
+            ORDER BY priority DESC, planned_start NULLS LAST, created_at, job_id LIMIT $2""",
+        status, limit)
+
+
+@router.get("/work-orders/active")
+async def work_order_active():
+    """라인에 올라간 작업 (loaded·running·held·suspended, 많아야 하나). 없으면 null."""
+    return await db.fetchrow(
+        "SELECT * FROM v_work_order_progress WHERE status IN ('loaded', 'running', 'held', 'suspended')")
+
+
+@router.get("/work-orders/{job_id}")
+async def work_order(job_id: str):
+    """작업 하나: 진행 + PLC 누계 대조(v_work_order_reconcile) + 상태 이력(v_work_order_timeline)."""
+    w = _one(await db.fetchrow("SELECT * FROM v_work_order_progress WHERE job_id = $1", job_id), "work order")
+    w["reconcile"] = await db.fetchrow("SELECT * FROM v_work_order_reconcile WHERE job_id = $1", job_id)
+    w["timeline"] = await db.fetch(
+        "SELECT * FROM v_work_order_timeline WHERE job_id = $1 ORDER BY occurred_at", job_id)
+    return w

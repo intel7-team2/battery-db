@@ -4,6 +4,7 @@ smoke.sql을 COMMIT으로 바꿔 넣은 **시험용 DB**에 띄운 API를 대상
 운영 DB 'battery'에는 돌리지 말 것).
 
     BASE=http://127.0.0.1:8001 READ_KEY=bdb_... WRITE_KEY=bdb_... python tests/api_smoke.py
+    (PACK_KEY=bdb_... write:pack 키를 주면 작업 지시 시험도. 12_work_order.sql 필요)
 """
 import json
 import os
@@ -116,6 +117,29 @@ check("/me usage counts this key's writes", s == 200 and u.get("writes", 0) >= 1
 s, b = call("GET", "/me", READ)
 u = b.get("usage") or {}
 check("/me usage for read key", u.get("requests", 0) >= 15 and u.get("first_seen") != u.get("last_seen"), u)
+
+# 작업 지시 (12_work_order.sql을 넣은 시험 DB + write:pack 키가 있을 때만: PACK_KEY=bdb_...)
+PACK = os.environ.get("PACK_KEY")
+if PACK:
+    s, b = call("POST", "/work-orders", WRITE, {"target_qty": 2}); check("2A key cannot create work order -> 403", s == 403, s)
+    s, b = call("POST", "/work-orders", PACK, {"target_qty": 0}); check("target_qty 0 -> 422", s == 422, s)
+    s, b = call("POST", "/work-orders", PACK, {"source": "customer", "target_qty": 2})
+    check("customer without order -> 422", s == 422, (s, b))
+    s, wo = call("POST", "/work-orders", PACK, {"target_qty": 2, "source": "test", "note": "smoke"})
+    check("create -> created, WO-<date>-<no>", s == 201 and wo["status"] == "created" and wo["job_id"].startswith("WO-"), (s, wo))
+    j = wo.get("job_id", "missing")
+    s, b = call("POST", f"/work-orders/{j}", PACK, {"target_qty": 2, "job_id": j}); check("unknown action route", s in (404, 405), s)
+    s, b = call("POST", "/work-orders", PACK, {"target_qty": 2, "job_id": j}); check("same job_id -> 409", s == 409, s)
+    s, b = call("POST", f"/work-orders/{j}/close", PACK); check("close while created -> 409", s == 409, (s, b))
+    s, b = call("POST", f"/work-orders/{j}/release", PACK); check("release", s == 200 and b["to_status"] == "released", (s, b))
+    s, b = call("GET", "/work-orders?status=released", READ); check("listed as released", any(w["job_id"] == j for w in b), b)
+    s, b = call("POST", f"/work-orders/{j}/revoke", PACK); check("revoke -> created", b.get("to_status") == "created", b)
+    s, b = call("POST", f"/work-orders/{j}/cancel", PACK, {"reason": "smoke"}); check("cancel", b.get("to_status") == "cancelled", b)
+    s, b = call("GET", f"/work-orders/{j}", READ)
+    check("detail: 4 steps in timeline", s == 200 and [t["to_status"] for t in b["timeline"]]
+          == ["created", "released", "created", "cancelled"], b)
+    s, b = call("POST", "/work-orders/WO-NONE/release", PACK); check("unknown job -> 404", s == 404, s)
+    s, b = call("GET", "/work-orders/active", READ); check("active endpoint", s == 200, s)
 
 print(f"\n{'FAILED ' + str(failed) if failed else 'all passed'}")
 sys.exit(1 if failed else 0)
