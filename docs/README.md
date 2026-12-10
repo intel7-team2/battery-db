@@ -142,4 +142,5 @@ docs/
   README.md    이 문서
   schema.md    ERD, 테이블 정의, 상태 코드, 미정 항목 (11/20 초안)
   server.md    DB 서버 구성, 접속, 백업, 성능 (11/22)
+  erp-mes-line-map.md  ERP·MES → HMI·라인 연결, 수집 지점, 브리지에 끼울 곳 (12/10 제안)
 ```
