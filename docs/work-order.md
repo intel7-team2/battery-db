@@ -90,7 +90,7 @@
 |---|---|
 | 설비 모드 (PackML Produce / Maintenance / Manual) | 지금은 `source = 'test'` 작업으로 시험 생산을 가른다. `.130` 단독 모드(`M505`)나 로봇 허공 운전을 모드로 둘지 PLC 팀과 정한 뒤 |
 | 팩 이벤트 반영 (`pack.identified` 등) | 별도 작업. 반영할 때 팩을 지금 `loaded`·`running`인 작업에 붙인다 (`pack.job_id NOT NULL`) |
-| MES 화면용 API (`POST /work-orders`, 상태 변경) | 스키마 합의 뒤 `routes_write.py` |
+| MES 화면용 API | 12/10 브랜치 `feat/mes-api`에 초안 (`/work-orders`, [api/README.md](../api/README.md)). 시험 DB에서 아직 안 돌려 봄 |
 | 주문 → 작업 자동 분할, 주문 상태 갱신 | 주문을 실제로 받기 시작할 때 |
 | 자재 소비 (하우징, 뚜껑, 트레이) | 셀은 `pack_slot`으로 셈. 나머지는 센서·이벤트가 생기면 |
 
