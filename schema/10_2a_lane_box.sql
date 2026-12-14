@@ -80,5 +80,6 @@ BEGIN
 END $$;
 
 ALTER FUNCTION project_2a_lane_box(event_log) OWNER TO battery;
+REVOKE ALL ON FUNCTION project_2a_lane_box(event_log) FROM PUBLIC;   -- 트리거 경로만 (08 참고, 12/9)
 
 COMMIT;

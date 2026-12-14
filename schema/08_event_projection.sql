@@ -11,6 +11,9 @@
 --                     같은 코드가 여러 개 열려 있으면 entity_id(셀·팩)가 같은 알람을 먼저, 그다음 가장 최근 것 (12/1)
 --   tray.loaded, pack.cell_placed → 09_pack_binding.sql project_pack_event() (12/2)
 --   cell.sorted, cell.packed      → 10_2a_lane_box.sql project_2a_lane_box() (12/2)
+--   job.*                         → 12_work_order.sql project_job_event() (12/9, 작업 지시 상태·PLC 누계)
+--   pack.identified · inspected · lidded · voltage · sorted
+--                                 → 13_pack_projection.sql project_pack_line_event() (12/9, 팩·팩 검사)
 --   그 밖 (hmi.command 등) → event_log에만 남김
 --
 -- 옮긴 기록은 event_projection에 남는다 (이벤트당 1행). 이미 옮긴 이벤트는 다시 옮기지 않으므로
@@ -110,6 +113,18 @@ BEGIN
 
     ELSIF e.event_type IN ('cell.sorted', 'cell.packed') THEN
         RETURN project_2a_lane_box(e);  -- 10_2a_lane_box.sql
+
+    ELSIF e.event_type LIKE 'job.%' THEN
+        IF to_regprocedure('project_job_event(event_log)') IS NULL THEN
+            RETURN 'skip: 12_work_order not applied';   -- 적용 뒤 다시 옮기는 법: 12 머리말
+        END IF;
+        RETURN project_job_event(e);    -- 12_work_order.sql
+
+    ELSIF e.event_type IN ('pack.identified', 'pack.inspected', 'pack.lidded', 'pack.voltage', 'pack.sorted') THEN
+        IF to_regprocedure('project_pack_line_event(event_log)') IS NULL THEN
+            RETURN 'skip: 13_pack_projection not applied';
+        END IF;
+        RETURN project_pack_line_event(e);   -- 13_pack_projection.sql
     END IF;
     RETURN 'skip';
 END $$;
@@ -165,6 +180,11 @@ ALTER FUNCTION project_event_safe(event_log) OWNER TO battery;
 ALTER FUNCTION event_log_project()           OWNER TO battery;
 ALTER FUNCTION project_events(integer)       OWNER TO battery;
 REVOKE ALL ON FUNCTION project_events(integer) FROM PUBLIC;
+-- SECURITY DEFINER(battery 권한)로 돈다. 누구나 부를 수 있으면 reader·grafana·다른 라인도 아무 이벤트를 만들어
+-- 셀·알람·팩 테이블에 쓸 수 있다. event_log 트리거 경로(battery 소유 함수끼리)만 쓴다 (12/9)
+REVOKE ALL ON FUNCTION project_event(event_log)      FROM PUBLIC;
+REVOKE ALL ON FUNCTION project_event_safe(event_log) FROM PUBLIC;
+REVOKE ALL ON FUNCTION event_log_project()           FROM PUBLIC;
 
 GRANT SELECT ON event_projection TO reader, writer_2a, writer_pack;
 

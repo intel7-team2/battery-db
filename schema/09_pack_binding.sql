@@ -164,6 +164,7 @@ END $$;
 ALTER FUNCTION assign_tray(bigint)            OWNER TO battery;
 ALTER FUNCTION project_pack_event(event_log)  OWNER TO battery;
 REVOKE ALL ON FUNCTION assign_tray(bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION project_pack_event(event_log) FROM PUBLIC;   -- 트리거 경로만 (08 참고, 12/9)
 
 -- 팩 한 개 이력 (02의 v_pack_trace 확장): 셀 ID 없는 슬롯도 보이게, 트레이·배정 방식 추가.
 -- 기존 컬럼 순서는 그대로 두고 뒤에만 붙인다 (CREATE OR REPLACE VIEW 규칙)
