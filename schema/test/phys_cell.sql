@@ -8,6 +8,7 @@
 --   (미판독) − 트레이 1번 → 배출, 이어서 (배출) 실물 PC-P002 방향 틀림 → − 트레이 2번 배출
 --   슬롯 2: − 트레이 3번, 등록 안 된 실물 ID PC-P999 → 슬롯은 들어가고 phys_cell_id는 null
 --   슬롯 3: + 트레이 2번, 스캔 없음 (payload에 실물 ID 없음, 09 방식 그대로)
+-- 12/14: 라벨 = 2A cell_id. phys_cell.registered로 등록, "bind": "scan" 트레이, 같은 실물 셀을 PC-PK2·PC-PK3에
 
 BEGIN;
 
@@ -125,6 +126,73 @@ BEGIN
        OR (SELECT times_placed FROM v_phys_cell_last WHERE phys_cell_id = 'PC-P001') <> 1
        OR (SELECT pack_id FROM v_phys_cell_last WHERE phys_cell_id = 'PC-P002') IS NOT NULL THEN
         RAISE EXCEPTION 'v_phys_cell_last: P001 in PC-PK1 once, P002 never placed';
+    END IF;
+
+    -- ── 12/14 라벨 = run 16 cell_id: 등록 이벤트, 배정 없는 트레이, 같은 실물 셀을 두 팩에 ──
+    -- 박스 C1(A등급)을 만들고 셀 2개를 라벨로 등록. 트레이는 "bind": "scan" → 박스가 소비되지 않아야 함
+    INSERT INTO cell_box (box_id, grade, status, run_id, opened_at, packed_at)
+    VALUES ('PC-C1', 'A', 'full', v_run, v_t0, v_t0 + interval '3 minute');
+    FOR k IN 1..2 LOOP
+        i := i + 1;
+        v_cell := format('R%s-%s', lpad(v_run::text, 4, '0'), lpad(i::text, 6, '0'));
+        INSERT INTO cell (cell_id, run_id, plc_no, status, grade, box_id, box_slot)
+        VALUES (v_cell, v_run, i, 'boxed', 'A', 'PC-C1', k);
+        INSERT INTO cell_inspection (cell_id, kind, station_code, attempt, ocv_mv, ir_mohm,
+                                     result_code, criteria_set_id, measured_at)
+        VALUES (v_cell, 'electrical', '2A-T1', 1, 3800 + k, 20, 1, v_crit, v_t0);
+        INSERT INTO event_log (event_id, source, station_code, event_type, entity_id, payload, occurred_at)
+        VALUES (gen_random_uuid(), 'PACK', 'PACK-R1', 'phys_cell.registered', v_cell,
+                jsonb_build_object('cell_id', v_cell, 'orientation', 1, 'note', 'PC test'), v_t0 + interval '20 min');
+    END LOOP;
+    v_cell := (SELECT cell_id FROM cell WHERE box_id = 'PC-C1' AND box_slot = 1);
+
+    INSERT INTO pack (pack_id, job_id, pack_type, recipe_id) VALUES ('PC-PK2', 'PC-JOB', 4, v_rec), ('PC-PK3', 'PC-JOB', 4, v_rec);
+    INSERT INTO event_log (event_id, source, station_code, event_type, entity_id, payload, occurred_at) VALUES
+      (gen_random_uuid(), 'PACK', 'PACK-R1', 'tray.loaded', 'PC-TRAY-L', '{"orientation": 1, "capacity": 16, "bind": "scan"}',
+         v_t0 + interval '21 min'),
+      (gen_random_uuid(), 'PACK', 'PACK-R1', 'pack.cell_placed', 'PC-PK2',
+         jsonb_build_object('slot', 1, 'orientation', 1, 'tray_pos', 1, 'phys_cell_id', v_cell, 'scan_attempts', 1),
+         v_t0 + interval '22 min'),
+      -- 팩을 풀어 같은 실물 셀을 트레이에 다시 올리고 다른 팩에 (재사용)
+      (gen_random_uuid(), 'PACK', 'PACK-R1', 'tray.loaded', 'PC-TRAY-L', '{"orientation": 1, "capacity": 16, "bind": "scan"}',
+         v_t0 + interval '30 min'),
+      (gen_random_uuid(), 'PACK', 'PACK-R1', 'pack.cell_placed', 'PC-PK3',
+         jsonb_build_object('slot', 1, 'orientation', 1, 'tray_pos', 1, 'phys_cell_id', v_cell, 'scan_attempts', 2),
+         v_t0 + interval '31 min');
+
+    SELECT count(*) INTO n FROM event_projection p JOIN event_log l USING (event_id)
+     WHERE p.error IS NOT NULL AND (l.entity_id LIKE 'PC-%' OR l.entity_id = v_cell);
+    IF n <> 0 THEN
+        RAISE EXCEPTION 'label path projection errors: %',
+            (SELECT string_agg(l.event_type || ': ' || p.error, '; ')
+               FROM event_projection p JOIN event_log l USING (event_id) WHERE p.error IS NOT NULL);
+    END IF;
+
+    IF (SELECT count(*) FROM phys_cell WHERE cell_id IS NOT NULL AND note = 'PC test' AND orientation = 1) <> 2 THEN
+        RAISE EXCEPTION 'phys_cell.registered should register 2 labels with cell_id and orientation';
+    END IF;
+    IF (SELECT status FROM cell_box WHERE box_id = 'PC-C1') <> 'full'
+       OR EXISTS (SELECT 1 FROM tray_load_slot s JOIN tray_load t USING (load_id)
+                   WHERE t.tray_id = 'PC-TRAY-L' AND s.bind_method <> 'unbound')
+       OR (SELECT count(*) FROM tray_load_slot s JOIN tray_load t USING (load_id) WHERE t.tray_id = 'PC-TRAY-L') <> 32 THEN
+        RAISE EXCEPTION 'bind=scan tray: 16 unbound slots per load, no box consumed';
+    END IF;
+    IF (SELECT count(*) FROM pack_slot WHERE phys_cell_id = v_cell AND bind_method = 'read' AND cell_id IS NULL) <> 2 THEN
+        RAISE EXCEPTION 'same label in two packs: 2 read slots with null cell_id';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM v_pack_trace_phys WHERE pack_id = 'PC-PK3' AND slot_no = 1
+                     AND trace_cell_id = v_cell AND trace_ocv_mv = 3801 AND trace_grade = 'A') THEN
+        RAISE EXCEPTION 'v_pack_trace_phys: read slot should trace to the label''s 2A cell (OCV 3801, A)';
+    END IF;
+    IF (SELECT pack_id FROM v_phys_cell_last WHERE phys_cell_id = v_cell) IS DISTINCT FROM 'PC-PK3'
+       OR (SELECT times_placed FROM v_phys_cell_last WHERE phys_cell_id = v_cell) <> 2 THEN
+        RAISE EXCEPTION 'v_phys_cell_last: label last in PC-PK3, placed twice';
+    END IF;
+    -- 등록 안 된 2A 셀을 가리키는 등록 이벤트는 skip
+    INSERT INTO event_log (event_id, source, station_code, event_type, entity_id, payload, occurred_at)
+    VALUES (gen_random_uuid(), 'PACK', 'PACK-R1', 'phys_cell.registered', 'PC-BAD', '{"cell_id": "R9999-999999"}', v_t0);
+    IF EXISTS (SELECT 1 FROM phys_cell WHERE phys_cell_id = 'PC-BAD') THEN
+        RAISE EXCEPTION 'registration with an unknown 2A cell should be skipped';
     END IF;
 
     RAISE NOTICE 'phys_cell: all checks passed';

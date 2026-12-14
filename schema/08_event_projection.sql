@@ -10,6 +10,7 @@
 --   alarm.cleared   → 같은 run·code의 열린 알람에 cleared_at
 --                     같은 코드가 여러 개 열려 있으면 entity_id(셀·팩)가 같은 알람을 먼저, 그다음 가장 최근 것 (12/1)
 --   tray.loaded, pack.cell_placed → 09_pack_binding.sql project_pack_event() (12/2)
+--   phys_cell.registered          → 11_phys_cell.sql (같은 함수를 11이 다시 정의, 12/14)
 --   cell.sorted, cell.packed      → 10_2a_lane_box.sql project_2a_lane_box() (12/2)
 --   job.*                         → 12_work_order.sql project_job_event() (12/9, 작업 지시 상태·PLC 누계)
 --   pack.identified · inspected · lidded · voltage · sorted
@@ -108,7 +109,7 @@ BEGIN
         END IF;
         RETURN 'alarm';
 
-    ELSIF e.event_type IN ('tray.loaded', 'pack.cell_placed') THEN
+    ELSIF e.event_type IN ('tray.loaded', 'pack.cell_placed', 'phys_cell.registered') THEN   -- 등록은 11
         RETURN project_pack_event(e);   -- 09_pack_binding.sql
 
     ELSIF e.event_type IN ('cell.sorted', 'cell.packed') THEN
