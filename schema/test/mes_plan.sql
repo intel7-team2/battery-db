@@ -42,8 +42,8 @@ BEGIN
 
     -- 첫 계획: 첫 팩이 라인을 지나는 시간(표준 합 45 s) + 나머지 4개 × 병목 40 s = 205 s
     pl := mes_replan('MP-JOB', 'initial', 'test', t0);
-    IF pl.version <> 1 OR pl.takt_ms <> 40000 OR pl.predicted_end <> t0 + interval '205 s'
-       OR pl.basis->>'takt_source' <> 'std_bottleneck' THEN
+    IF pl.version IS DISTINCT FROM 1 OR pl.takt_ms IS DISTINCT FROM 40000 OR pl.predicted_end IS DISTINCT FROM t0 + interval '205 s'
+       OR pl.basis->>'takt_source' IS DISTINCT FROM 'std_bottleneck' THEN
         RAISE EXCEPTION 'initial plan wrong: %', row_to_json(pl);
     END IF;
 
@@ -71,19 +71,19 @@ BEGIN
 
     -- 240 s: OK 3, 작업 속도 60 s, 재공 1 → 240 + (1 + 1) × 60 = 360 s. 계획(205 s)보다 155 s 늦음
     SELECT * INTO f FROM mes_forecast('MP-JOB', t0 + interval '240 s');
-    IF f.ok <> 3 OR f.wip <> 1 OR f.takt_ms <> 60000 OR f.takt_source <> 'job_pace'
-       OR f.predicted_end <> t0 + interval '360 s' OR f.drift_s <> 155 THEN
+    IF f.ok IS DISTINCT FROM 3 OR f.wip IS DISTINCT FROM 1 OR f.takt_ms IS DISTINCT FROM 60000 OR f.takt_source IS DISTINCT FROM 'job_pace'
+       OR f.predicted_end IS DISTINCT FROM t0 + interval '360 s' OR f.drift_s IS DISTINCT FROM 155 THEN
         RAISE EXCEPTION 'forecast at 240 s wrong: %', row_to_json(f);
     END IF;
     PERFORM 1 FROM mes_advice(t0 + interval '240 s') WHERE job_id = 'MP-JOB' AND kind = 'drift' AND severity = 'warn';
     IF NOT FOUND THEN RAISE EXCEPTION 'drift advice missing'; END IF;
     PERFORM 1 FROM mes_advice(t0 + interval '240 s') WHERE station_code = 'PACK-R1' AND kind = 'slow_station';
     IF NOT FOUND THEN RAISE EXCEPTION 'slow_station advice missing'; END IF;
-    PERFORM 1 FROM mes_advice(t0 + interval '240 s') WHERE station_code <> 'PACK-R1' AND kind = 'slow_station';
+    PERFORM 1 FROM mes_advice(t0 + interval '240 s') WHERE station_code IS DISTINCT FROM 'PACK-R1' AND kind = 'slow_station';
     IF FOUND THEN RAISE EXCEPTION 'slow_station for a station with no cycles'; END IF;
 
     pl := mes_replan('MP-JOB', 'drift', 'test', t0 + interval '240 s');
-    IF pl.version <> 2 OR pl.predicted_end <> t0 + interval '360 s' OR (pl.basis->>'previous_end')::timestamptz <> t0 + interval '205 s' THEN
+    IF pl.version IS DISTINCT FROM 2 OR pl.predicted_end IS DISTINCT FROM t0 + interval '360 s' OR (pl.basis->>'previous_end')::timestamptz IS DISTINCT FROM t0 + interval '205 s' THEN
         RAISE EXCEPTION 'replan v2 wrong: %', row_to_json(pl);
     END IF;
     PERFORM 1 FROM mes_advice(t0 + interval '240 s') WHERE job_id = 'MP-JOB' AND kind IN ('drift', 'no_plan');
@@ -98,7 +98,7 @@ BEGIN
 
     -- 재개 때 재계획: 600 + (1 + 1) × 60 = 720 s
     pl := mes_replan('MP-JOB', 'resumed', 'test', t0 + interval '600 s');
-    IF pl.version <> 3 OR pl.predicted_end <> t0 + interval '720 s' THEN RAISE EXCEPTION 'replan v3 wrong: %', row_to_json(pl); END IF;
+    IF pl.version IS DISTINCT FROM 3 OR pl.predicted_end IS DISTINCT FROM t0 + interval '720 s' THEN RAISE EXCEPTION 'replan v3 wrong: %', row_to_json(pl); END IF;
 
     -- 팩 4 OK, 5 NG, 6 OK → 완료 770 s
     INSERT INTO event_log (event_id, source, station_code, event_type, entity_id, run_id, payload, occurred_at)
@@ -113,7 +113,7 @@ BEGIN
     INSERT INTO work_order_event (job_id, to_status, occurred_at) VALUES ('MP-JOB', 'completed', t0 + interval '770 s');
 
     SELECT * INTO f FROM mes_forecast('MP-JOB', t0 + interval '800 s');
-    IF f.ok <> 5 OR f.ng <> 1 OR f.remaining <> 0 OR f.predicted_end <> t0 + interval '770 s' THEN
+    IF f.ok IS DISTINCT FROM 5 OR f.ng IS DISTINCT FROM 1 OR f.remaining IS DISTINCT FROM 0 OR f.predicted_end IS DISTINCT FROM t0 + interval '770 s' THEN
         RAISE EXCEPTION 'forecast after completion wrong: %', row_to_json(f);
     END IF;
     PERFORM 1 FROM v_work_order_forecast WHERE job_id = 'MP-JOB';
@@ -155,7 +155,7 @@ BEGIN
     INSERT INTO work_order (job_id, source, pack_type, recipe_id, target_qty, planned_start, created_at)
     VALUES ('MP-LATER', 'test', 4, v_rec, 2, t0 + interval '2 hours', t0 + interval '860 s');
     SELECT * INTO f FROM mes_forecast('MP-LATER', t0 + interval '870 s');
-    IF f.predicted_end <= t0 + interval '2 hours' THEN RAISE EXCEPTION 'forecast before planned_start: %', row_to_json(f); END IF;
+    IF f.predicted_end IS NULL OR f.predicted_end <= t0 + interval '2 hours' THEN RAISE EXCEPTION 'forecast before planned_start: %', row_to_json(f); END IF;
 
     -- 숫자가 아닌 cycle_ms 한 건이 뷰를 깨지 않는다
     INSERT INTO event_log (event_id, source, station_code, event_type, entity_id, run_id, payload, occurred_at)
@@ -166,7 +166,7 @@ BEGIN
 
     -- 측정값을 표준으로: R1만 3사이클 이상
     n := mes_std_from_cycles(t0, 'test');
-    IF n <> 1 THEN RAISE EXCEPTION 'std_from_cycles inserted %', n; END IF;
+    IF n IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'std_from_cycles inserted %', n; END IF;
     PERFORM 1 FROM v_station_std_current WHERE station_code = 'PACK-R1' AND cycle_ms = 60000 AND basis = 'measured' AND sample_n = 4;
     IF NOT FOUND THEN RAISE EXCEPTION 'measured std not current'; END IF;
 

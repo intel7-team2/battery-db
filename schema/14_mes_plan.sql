@@ -216,7 +216,8 @@ BEGIN
 
     job_id := w.job_id;
     status := coalesce((SELECT e.to_status FROM work_order_event e WHERE e.job_id = p_job AND e.occurred_at <= p_at
-                         ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1), w.status); target_qty := w.target_qty; ok := v_ok; ng := v_ng;
+                         ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1), 'created');   -- 그 시각에 이력이 없으면 아직 생성 전후
+    target_qty := w.target_qty; ok := v_ok; ng := v_ng;
     yield_pct := round(100 * v_yield, 1); takt_ms := v_takt; takt_source := CASE WHEN v_takt IS NULL THEN NULL ELSE v_src END;
     predicted_end := v_end; plan_version := pl.version; plan_end := pl.predicted_end;
     drift_s := CASE WHEN pl.id IS NULL OR v_end IS NULL THEN NULL
