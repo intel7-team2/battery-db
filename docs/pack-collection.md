@@ -106,6 +106,23 @@ PLC 6대 (MELSEC-Q, 같은 LAN). 메인 `.110`이 HMI와 PLC 간 B 신호를 중
 6. 수집기 `[[collector.rule]]` 초안 (4절 표 그대로). 실물 없이 가짜 PLC로 시험.
 7. Grafana: 팩 추적 화면 (팩 → 슬롯 → 2A 셀 → 측정값), 수집 상태.
 
+1~4, 6은 됐다 (`13_pack_projection.sql`, `schema/test/pack_projection.sql`, 허브 규칙). 아래는 **허브를 DB에 붙이기 전** 관리자 순서 (12/15).
+
+**허브 연결 전 DB 준비 (관리자, VM에서 postgres 계정)**
+
+| 순서 | 할 일 | 확인 |
+|---|---|---|
+| 1 | `battery_test`에 `08` 다시 (#10의 `phys_cell.registered` 분기) → `11_phys_cell.sql` → `schema/test/phys_cell.sql` | ROLLBACK 시험 통과 |
+| 2 | `battery_test`에 `12` → `13` → `08` 다시 → `schema/test/pack_projection.sql` | ROLLBACK 시험 통과. 13은 아직 제안이라 **운영에는 합의 뒤** |
+| 3 | `battery_test`용 API(:8001 등)와 `write:pack` 키 | 허브 PC에서 `$env:BATTERY_API_URL`·`$env:BATTERY_API_KEY` (파일에 쓰지 않음) |
+| 4 | 허브를 `battery_test` API로 켜고 라벨 등록: pack-production `ROBOT/cell_scan.py register --spool` (R1 허브 클라이언트가 보냄) | `phys_cell` 32행 (run 16 셀이 `cell`에 있어야 함, 없으면 `skip: unknown cell`) |
+| 5 | HMI에서 + / − 트레이 교체 확인 | `tray_load` 2행, `bind = scan` (칸 16개, **2A 박스가 consumed로 바뀌지 않음**) |
+| 6 | 팩 1개 흘림 | `pack` 1행, `pack_slot` 4행에 `phys_cell_id`, `pack_inspection` (비전·전압), `event_projection.error` 없음 |
+| 7 | 시험 데이터 지우기 | `battery_test` DROP (AGENTS.md 규칙) |
+
+- 운영 DB(`battery`)에는 `08` 다시 → `11`만 먼저 넣어도 된다 (09 뒤, 여러 번 돌려도 됨). `13`이 없으면 `pack.*` 이벤트는 `event_log`에만 남고 `skip` (지울 필요 없음, 13 적용 뒤 맨 위 주석대로 다시 옮김).
+- 허브 쪽 맞춘 것 (pack-production 12/15): 트레이 교체 `tray.loaded`는 `capacity = 16, bind = "scan"` (라벨 셀 트레이). 라벨 없는 2A 셀 트레이를 쓰게 되면 허브 규칙에서 `bind`를 뺀다.
+
 ## 7. 팀에 물을 것
 
 | # | 질문 | 누구 | 상태 |
