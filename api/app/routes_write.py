@@ -173,3 +173,124 @@ async def collector_health(body: CollectorHealthIn, c: Client = Depends(writer))
             body.outbox_pending, body.outbox_dead, body.upload_backoff_s, body.detail, role=role)
     except asyncpg.ForeignKeyViolationError as err:
         raise HTTPException(422, f"unknown reference: {err.detail}") from err
+
+
+# ── 작업 지시: MES 쪽 동작 (schema/12_work_order.sql, 제안) ──
+# 라인 쪽 동작(적재·시작·멈춤·완료·중단)은 여기 없다. 수집기가 job.* 이벤트로 보낸다 (docs/work-order.md 4절).
+
+class WorkOrderIn(BaseModel):
+    job_id: str | None = Field(None, max_length=32, description="없으면 WO-<KST 날짜 YYMMDD>-<job_no 4자리>")
+    source: Literal["manual", "test", "rework", "customer"] = "manual"
+    order_id: str | None = Field(None, max_length=64, description="source = customer이면 필수")
+    pack_type: Literal[4, 6] = 4
+    recipe_id: int | None = Field(None, description="없으면 pack_type의 최신 레시피")
+    target_qty: int = Field(gt=0, le=10000)
+    priority: int = Field(0, ge=-100, le=100)
+    planned_start: AwareDatetime | None = None
+    planned_end: AwareDatetime | None = None
+    note: str | None = Field(None, max_length=500)
+
+
+class WorkOrderActionIn(BaseModel):
+    reason: str | None = Field(None, max_length=200)
+
+
+MesAction = Literal["release", "revoke", "cancel", "close"]
+
+
+def _db_refused(err: asyncpg.PostgresError) -> HTTPException:
+    if isinstance(err, (asyncpg.ForeignKeyViolationError, asyncpg.CheckViolationError)):
+        return HTTPException(422, f"refused: {err.detail or err.message}")
+    return HTTPException(409, err.message)   # 트리거 RAISE (전이·계획 변경), 작업 번호 겹침
+
+
+@router.post("/work-orders", status_code=201)
+async def create_work_order(body: WorkOrderIn, c: Client = Depends(writer)):
+    """작업 만들기 (상태 created). 라인에 보내려면 다음에 `POST /work-orders/{job_id}/release`."""
+    role = _check_line(c, "PACK")
+    try:
+        row = await db.fetchrow(
+            """WITH n AS (SELECT nextval('work_order_job_no_seq')::integer AS no),
+                    r AS (SELECT coalesce($3::integer, (SELECT recipe_id FROM pack_recipe WHERE pack_type = $2
+                                                        ORDER BY version DESC LIMIT 1)) AS id)
+               INSERT INTO work_order (job_id, job_no, source, order_id, pack_type, recipe_id, target_qty,
+                                       priority, planned_start, planned_end, note, created_by)
+               SELECT coalesce($1, 'WO-' || to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYMMDD')
+                                   || '-' || lpad(n.no::text, 4, '0')),
+                      n.no, $4, $5, $2, r.id, $6, $7, $8, $9, $10, $11
+                 FROM n, r
+               RETURNING job_id, job_no, status, recipe_id, created_at""",
+            body.job_id, body.pack_type, body.recipe_id, body.source, body.order_id, body.target_qty,
+            body.priority, body.planned_start, body.planned_end, body.note, c.name, role=role)
+    except asyncpg.NotNullViolationError as err:
+        raise HTTPException(422, f"no recipe for pack_type {body.pack_type}") from err
+    except asyncpg.UniqueViolationError as err:
+        raise HTTPException(409, f"work order exists: {err.detail}") from err
+    except asyncpg.PostgresError as err:
+        raise _db_refused(err) from err
+    return row
+
+
+@router.post("/work-orders/{job_id}/{action}")
+async def work_order_action(job_id: str, action: MesAction, body: WorkOrderActionIn | None = None,
+                            c: Client = Depends(writer)):
+    """release(created→released), revoke(released→created), cancel(시작 전→cancelled), close(completed→closed).
+    상태 이력에 1행을 추가하고, 트리거가 허용된 전이인지 확인한다. 허용되지 않으면 409."""
+    role = _check_line(c, "PACK")
+    try:
+        row = await db.fetchrow(
+            """INSERT INTO work_order_event (job_id, from_status, to_status, reason, actor)
+               SELECT w.job_id, w.status, t.to_status, $3, $4
+                 FROM work_order w
+                 JOIN work_order_transition t ON t.from_status = w.status AND t.action = $2
+                WHERE w.job_id = $1
+               RETURNING job_id, from_status, to_status, occurred_at""",
+            job_id, action, body.reason if body else None, c.name, role=role)
+    except asyncpg.PostgresError as err:
+        raise _db_refused(err) from err
+    if row is None:
+        cur = await db.fetchrow("SELECT status FROM work_order WHERE job_id = $1", job_id)
+        if cur is None:
+            raise HTTPException(404, "work order not found")
+        raise HTTPException(409, f"cannot {action} a work order that is {cur['status']}")
+    return row
+
+
+# ── MES 재계획 (schema/14_mes_plan.sql, 제안) ────────────
+# 권고(GET /mes/advice)를 보고 사람이 누른다. 계획 판만 늘어나고 라인에는 아무것도 쓰지 않는다.
+
+PlanTrigger = Literal["initial", "manual", "drift", "slow_station", "ng_streak", "held", "resumed"]
+
+
+class ReplanIn(BaseModel):
+    trigger: PlanTrigger = "manual"
+
+
+class StdFromCyclesIn(BaseModel):
+    since: AwareDatetime = Field(description="이 시각 이후 station.cycle 중앙값을 표준으로")
+    pack_type: Literal[4, 6] = 4
+    min_n: int = Field(3, ge=1, le=1000)
+
+
+@router.post("/mes/replan/{job_id}", status_code=201)
+async def mes_replan(job_id: str, body: ReplanIn | None = None, c: Client = Depends(writer)):
+    """지금 예상으로 새 계획 판을 만든다 (판 번호 +1). 끝난 작업, 목표 없음, takt를 모름(사이클·표준 없음)은 409."""
+    role = _check_line(c, "PACK")
+    trigger = body.trigger if body else "manual"
+    try:
+        row = await db.fetchrow("SELECT * FROM mes_replan($1, $2, $3)", job_id, trigger, c.name, role=role)
+    except asyncpg.RaiseError as err:
+        if err.message.startswith("unknown job"):
+            raise HTTPException(404, "work order not found") from err
+        raise HTTPException(409, err.message) from err
+    except asyncpg.PostgresError as err:
+        raise _db_refused(err) from err
+    return row
+
+
+@router.post("/mes/std-from-cycles", status_code=201)
+async def mes_std_from_cycles(body: StdFromCyclesIn, c: Client = Depends(writer)):
+    """since 이후 측정 사이클 중앙값을 표준 시간으로 추가 (min_n 사이클 이상인 스테이션만). 지난 표준은 남는다."""
+    role = _check_line(c, "PACK")
+    return await db.fetchrow("SELECT mes_std_from_cycles($1, $2, $3::smallint, $4) AS inserted",
+                             body.since, c.name, body.pack_type, body.min_n, role=role)

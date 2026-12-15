@@ -138,3 +138,74 @@ async def pack_trace(pack_id: str):
     if not rows:
         raise HTTPException(404, "pack not found")
     return rows
+
+
+# ── 작업 지시 (schema/12_work_order.sql, 제안) ─────────────
+
+WorkOrderStatus = Literal["created", "released", "loaded", "running", "held", "suspended",
+                          "completed", "closed", "aborted", "cancelled"]
+
+
+@router.get("/work-orders")
+async def work_orders(status: list[WorkOrderStatus] | None = Query(None),
+                      limit: int = Query(50, ge=1, le=500)):
+    """작업 목록 + 진행 (v_work_order_progress). `status=released`를 여러 번 주면 그 상태들만.
+    순서: 우선순위 높은 것 → 계획 시작 → 생성 순. 라인이 다음에 올릴 작업은 `?status=released`의 첫 행."""
+    return await db.fetch(
+        """SELECT * FROM v_work_order_progress
+            WHERE $1::text[] IS NULL OR status = ANY($1)
+            ORDER BY priority DESC, planned_start NULLS LAST, created_at, job_id LIMIT $2""",
+        status, limit)
+
+
+@router.get("/work-orders/active")
+async def work_order_active():
+    """라인에 올라간 작업 (loaded·running·held·suspended, 많아야 하나). 없으면 null."""
+    return await db.fetchrow(
+        "SELECT * FROM v_work_order_progress WHERE status IN ('loaded', 'running', 'held', 'suspended')")
+
+
+@router.get("/work-orders/{job_id}")
+async def work_order(job_id: str):
+    """작업 하나: 진행 + PLC 누계 대조(v_work_order_reconcile) + 상태 이력(v_work_order_timeline)."""
+    w = _one(await db.fetchrow("SELECT * FROM v_work_order_progress WHERE job_id = $1", job_id), "work order")
+    w["reconcile"] = await db.fetchrow("SELECT * FROM v_work_order_reconcile WHERE job_id = $1", job_id)
+    w["timeline"] = await db.fetch(
+        "SELECT * FROM v_work_order_timeline WHERE job_id = $1 ORDER BY occurred_at", job_id)
+    return w
+
+
+# ── MES 계획 대비 실적 (schema/14_mes_plan.sql, 제안) ──────
+
+@router.get("/mes/forecast")
+async def mes_forecast_all():
+    """시작 전·운전 중 작업마다 완료 예상 (v_work_order_forecast): 남은 수, takt와 출처, 예상 완료, 계획과 차이(drift_s)."""
+    return await db.fetch("SELECT * FROM v_work_order_forecast ORDER BY job_id")
+
+
+@router.get("/mes/forecast/{job_id}")
+async def mes_forecast_job(job_id: str):
+    """작업 하나: 지금 예상 + 계획 판 이력(work_order_plan) + 끝났으면 판마다 오차(v_plan_accuracy)."""
+    _one(await db.fetchrow("SELECT 1 AS ok FROM work_order WHERE job_id = $1", job_id), "work order")
+    f = await db.fetchrow("SELECT * FROM mes_forecast($1)", job_id)
+    f["plans"] = await db.fetch("SELECT * FROM work_order_plan WHERE job_id = $1 ORDER BY version", job_id)
+    f["accuracy"] = await db.fetch("SELECT * FROM v_plan_accuracy WHERE job_id = $1 ORDER BY version", job_id)
+    return f
+
+
+@router.get("/mes/advice")
+async def mes_advice():
+    """지금 권고 (v_mes_advice): no_plan · drift · slow_station · ng_streak · held_long. 라인에는 쓰지 않는다."""
+    return await db.fetch("SELECT * FROM v_mes_advice ORDER BY job_id NULLS LAST, kind")
+
+
+@router.get("/mes/stations")
+async def mes_stations():
+    """스테이션별 최근 20 사이클 중앙값·p90, 표준, 표준 대비, 병목 (v_station_perf)."""
+    return await db.fetch("SELECT * FROM v_station_perf ORDER BY station_code")
+
+
+@router.get("/mes/accuracy")
+async def mes_accuracy(limit: int = Query(200, ge=1, le=2000)):
+    """끝난 작업의 계획 판마다 예상 완료 - 실제 완료 (error_s, 음수 = 늦게 끝남). KPI."""
+    return await db.fetch("SELECT * FROM v_plan_accuracy ORDER BY made_at DESC LIMIT $1", limit)
