@@ -41,8 +41,8 @@ PLC 6대 (MELSEC-Q, 같은 LAN). 메인 `.110`이 HMI와 PLC 간 B 신호를 중
 - 로봇 코드는 이미 "DB가 DONE 뒤에 읽는다"고 값을 남긴다 (`r1.py` D410~D413, `r3.py` D442). 수집기는 **로봇 DONE 상승**을 이벤트 시점으로 쓴다.
 - 핸드셰이크가 래더에 들어간 곳은 `.130` (R2 `M420`~`M424`)뿐이다. `.150` (R1 `M400`~`M404`)과 `.120` (R3 `M440`~`M444`)은 로봇 코드의 **제안**이고 래더 미반영 (12/4 `.150`은 `X1000`으로 재이송, `.120`은 타이머 `T21`이 DONE 대신).
 - PLC마다 수집기 전용 MC 포트가 하나 더 필요하다 (로봇 Python과 같은 포트를 나눠 쓰지 않는다). 7절 질문 3.
-- ~~로봇 jsonl 기록은 수집기가 끊겼을 때 대조용 사본이다. 수집 경로는 PLC 하나로 둔다.~~ **12/15 변경:** PLC에 없는 값(R1 셀 QR `phys_cell_id`·스캔 실패·버린 셀, 비전 `ng_code`·신뢰도·증거 사진, 전압 mV)은 스테이션 프로그램이 허브로 직접 보낸다 (스테이션 보고). 스테이션은 PLC 핸드셰이크를 지금처럼 직접 하므로 라인은 허브를 기다리지 않는다 (1절). 보고는 그 시각 스테이션 구역에 있던 팔레트에 붙고, 같은 아웃박스로 간다.
-- 한 이벤트는 한 곳에서만: PLC 규칙 또는 스테이션 보고 (`direct`). 둘 다면 수집기가 시작하지 않는다. 비전처럼 PLC 판정이 원본인 곳은 보고 값을 PLC 이벤트에 붙인다 (`attach`). 지금: R1 `pack.cell_placed`·`pack.cell_scan_failed`·`pack.cell_rejected`는 R1 보고, `pack.inspected` 조립은 `.140` 규칙 + V1 attach, 뚜껑 `pack.inspected`·`pack.voltage`는 V2·전압 보고 (번지 미확인).
+- ~~로봇 jsonl 기록은 수집기가 끊겼을 때 대조용 사본이다. 수집 경로는 PLC 하나로 둔다.~~ **12/15 변경:** PLC에 없는 값(R1 셀 QR `phys_cell_id`·스캔 실패·버린 셀, 비전 `ng_code`·신뢰도·증거 사진)은 스테이션 프로그램이 허브로 직접 보낸다 (스테이션 보고). 스테이션은 PLC 핸드셰이크를 지금처럼 직접 하므로 라인은 허브를 기다리지 않는다 (1절). 보고는 그 시각 스테이션 구역에 있던 팔레트에 붙고, 같은 아웃박스로 간다.
+- 한 이벤트는 한 곳에서만: PLC 규칙 또는 스테이션 보고 (`direct`). 둘 다면 수집기가 시작하지 않는다. 비전처럼 PLC 판정이 원본인 곳은 보고 값을 PLC 이벤트에 붙인다 (`attach`). 지금: R1 `pack.cell_placed`·`pack.cell_scan_failed`·`pack.cell_rejected`는 R1 보고, `pack.inspected` 조립은 `.140` 규칙 + V1 attach, 뚜껑 `pack.inspected`는 `.130` 규칙(12/15 확정 `M463`·`D256`·`D257`) + V2 attach, `pack.voltage`는 `.120` 규칙 (12/15: ESP32가 `.120`에 직접 씀, 아래 4절).
 - 어느 규칙에도 안 붙은 보고는 `station.report`로 간다. DB는 `event_log`에만 남기고 반영하지 않는다 (`08`의 `skip`).
 - 전압 측정 스테이션(`voltage-station`)은 지금 자체 SQLite와 자체 HTTP 수신(`/api/v1/voltage`)에 쓴다. 이 DB로는 `.120` 경유로 받는다 (직접 보내면 키·아웃박스가 둘이 된다).
 
@@ -68,7 +68,7 @@ PLC 6대 (MELSEC-Q, 같은 LAN). 메인 `.110`이 HMI와 PLC 간 B 신호를 중
 | `pack.inspected` (조립) | PACK-VIS1 | `.130` `D216` 판정 확정 (1 PASS, 2 NG) | `result`. `ng_code` (101 개수, 102 극성·누락, 103 저신뢰, 999)는 번지 미정 (7절 5) | `pack_inspection` `assembly_vision` |
 | `pack.lidded` | PACK-R2 | `.130` R2 DONE `M423` ↑ | `D250` 팩 번호, 결과 `D421` (1 덮음, 2 NG), 자석 `D252` | `pack.status = 'lidded'` |
 | `pack.inspected` (뚜껑) | PACK-VIS2 | `.130` Vision 2 완료 `M463` ↑ | `D256` (1 PASS, 2 NG). `ng_code` (201 없음, 202 들뜸, 203 방향, 999)는 번지 미정 | `pack_inspection` **`lid_vision` (새 값)** |
-| `pack.voltage` | PACK-VT | `.120` 측정 완료 `M12` ↑ (나중에 HMI `M264`) | `pack_voltage_mv` = `D158` × 10 (0.01 V 단위), `result` `D306` | `pack_inspection` `voltage` |
+| `pack.voltage` | PACK-VT | **12/15:** ESP32 완료 카운터 `.120 D801`이 바뀔 때 (12/5 초안: `M12` ↑) | `pack_voltage_mv` = `D802` (mV 그대로, 12/5 초안: `D158` × 10), `result` `D803` (1 GOOD → OK, 2 NG) | `pack_inspection` `voltage` |
 | `pack.sorted` | PACK-R3 | `.120` R3 DONE `M443` ↑ (제안) | `D310` 팩 번호 (`D300`은 이미 다음 팩일 수 있음), `D441` (1 OK, 2 NG 트레이), `D442` 트레이 칸 | `pack.final_result`, `destination`, `completed_at` |
 | `alarm.raised` / `alarm.cleared` | 해당 스테이션 | HMI `M300`~`M315` ↑ / ↓ (각 PLC) | `code`, 팩 번호 | `alarm` (2A와 같은 경로, `08` 운영 중) |
 
@@ -132,7 +132,7 @@ PLC 6대 (MELSEC-Q, 같은 LAN). 메인 `.110`이 HMI와 PLC 간 B 신호를 중
 | 3 | 수집기용 MC 포트를 PLC마다 하나씩 열 수 있나 (로봇 5010~5012와 별도). 라인 PC가 인터넷에 나가나 | PLC, 시스템 연동 | 반쯤: PLC는 MELSEC-Q 6대, 같은 LAN |
 | 4 | Vision 1 판정이 최종으로 남는 곳 | PLC R2, 비전 | **반쯤:** 12/4 `.130` 래더가 `D216`에 씀. NG 사유 코드는 어디에도 안 남음 |
 | 5 | 비전 PC 임시 번지 `M100`~`M111`·`D100`~`D106`이 HMI 번지와 겹친다 (`M110` 로봇 준비를 하트비트가 깜빡임). 확정 번지는 | 비전 | 열림 |
-| 6 | 전압: 측정 위치 (라인 위 지그 / R3가 안착대로 옮김), 값이 들어가는 곳 (`.120` `D158` 0.01 V / 전압 스테이션의 `D202` mV, 대상 PLC `.70`은 라인에 없음), 판정 범위 (래더 14.40~16.80 V, HMI `D130`/`D131`) | 전압, PLC R3 | 열림 |
+| 6 | 전압: 측정 위치 (라인 위 지그 / R3가 안착대로 옮김), 값이 들어가는 곳, 판정 범위 (래더 14.40~16.80 V, HMI `D130`/`D131`) | 전압, PLC R3 | **값은 정리됨 (12/15):** ESP32 → `.120` `D800`~`D804` (`D802` mV, `D803` 판정). 측정 위치·판정 범위는 열림 |
 | 7 | 6셀 팩은 이번 범위인가 (HMI·하우징·로봇은 4셀, 전압 스테이션은 6S 지원) | 전체 | 열림 |
 | 8 | R3가 OK·NG 팩을 모두 트레이에 놓는다 (`r3.py`). 2B로 넘어가는 팩은 어떻게 나가나, 전압 NG 팩은 재작업인가 폐기인가 | 전체 | 열림 |
 | 9 | PLC 버퍼(5절) 넣을 수 있나, 칸 수 | PLC | 열림 |
