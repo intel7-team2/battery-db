@@ -214,7 +214,9 @@ BEGIN
     SELECT * INTO pl FROM work_order_plan x WHERE x.job_id = p_job AND x.made_at <= p_at
      ORDER BY version DESC LIMIT 1;
 
-    job_id := w.job_id; status := w.status; target_qty := w.target_qty; ok := v_ok; ng := v_ng;
+    job_id := w.job_id;
+    status := coalesce((SELECT e.to_status FROM work_order_event e WHERE e.job_id = p_job AND e.occurred_at <= p_at
+                         ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1), w.status); target_qty := w.target_qty; ok := v_ok; ng := v_ng;
     yield_pct := round(100 * v_yield, 1); takt_ms := v_takt; takt_source := CASE WHEN v_takt IS NULL THEN NULL ELSE v_src END;
     predicted_end := v_end; plan_version := pl.version; plan_end := pl.predicted_end;
     drift_s := CASE WHEN pl.id IS NULL OR v_end IS NULL THEN NULL
@@ -263,10 +265,18 @@ END $$;
 CREATE OR REPLACE FUNCTION mes_advice(p_at timestamptz DEFAULT now())
 RETURNS TABLE (job_id text, station_code text, kind text, severity text, message text, detail jsonb)
 LANGUAGE sql STABLE AS $$
+    -- 작업 상태는 p_at 시각 기준 (지난 시각으로 다시 보거나 기록을 재생할 때도 맞게)
+    WITH ws AS (
+        SELECT w.job_id, e.to_status AS status, e.occurred_at AS since, e.reason
+          FROM work_order w
+          JOIN LATERAL (SELECT to_status, occurred_at, reason FROM work_order_event x
+                         WHERE x.job_id = w.job_id AND x.occurred_at <= p_at
+                         ORDER BY occurred_at DESC, id DESC LIMIT 1) e ON true
+    )
     -- 계획 없음
     SELECT w.job_id, NULL::text, 'no_plan', 'info', '계획 판이 없다: 첫 계획을 만든다',
            jsonb_build_object('status', w.status)
-      FROM work_order w
+      FROM ws w
      WHERE w.status IN ('released', 'loaded', 'running')
        AND NOT EXISTS (SELECT 1 FROM work_order_plan p WHERE p.job_id = w.job_id AND p.made_at <= p_at)
     UNION ALL
@@ -275,7 +285,7 @@ LANGUAGE sql STABLE AS $$
            CASE WHEN f.drift_s > 0 THEN '계획보다 늦다: 재계획' ELSE '계획보다 빠르다: 재계획' END,
            jsonb_build_object('drift_s', f.drift_s, 'predicted_end', f.predicted_end, 'plan_end', f.plan_end,
                               'plan_version', f.plan_version, 'takt_ms', f.takt_ms, 'takt_source', f.takt_source)
-      FROM work_order w, LATERAL mes_forecast(w.job_id, p_at) f
+      FROM ws w, LATERAL mes_forecast(w.job_id, p_at) f
      WHERE w.status IN ('running', 'held', 'suspended') AND f.drift_s IS NOT NULL
        AND abs(f.drift_s) > greatest(120, 0.15 * extract(epoch FROM f.plan_end - p_at))
     UNION ALL
@@ -297,7 +307,7 @@ LANGUAGE sql STABLE AS $$
            jsonb_build_object('packs', (SELECT jsonb_agg(pack_id) FROM (
                 SELECT pack_id FROM pack WHERE pack.job_id = w.job_id AND completed_at <= p_at
                  ORDER BY completed_at DESC LIMIT 3) z))
-      FROM work_order w
+      FROM ws w
      WHERE w.status IN ('running', 'held', 'suspended')
        AND (SELECT count(*) FILTER (WHERE final_result = 'NG') FROM (
                 SELECT final_result FROM pack WHERE pack.job_id = w.job_id AND completed_at <= p_at
@@ -305,11 +315,9 @@ LANGUAGE sql STABLE AS $$
     UNION ALL
     -- 5분 넘게 멈춤
     SELECT w.job_id, NULL, 'held_long', 'warn', '5분 넘게 멈춤: 원인 해결 또는 재계획',
-           jsonb_build_object('status', w.status, 'since', e.occurred_at, 'reason', e.reason)
-      FROM work_order w
-      JOIN LATERAL (SELECT occurred_at, reason FROM work_order_event x WHERE x.job_id = w.job_id
-                     ORDER BY occurred_at DESC, id DESC LIMIT 1) e ON true
-     WHERE w.status IN ('held', 'suspended') AND e.occurred_at < p_at - interval '5 min';
+           jsonb_build_object('status', w.status, 'since', w.since, 'reason', w.reason)
+      FROM ws w
+     WHERE w.status IN ('held', 'suspended') AND w.since < p_at - interval '5 min';
 $$;
 
 CREATE OR REPLACE VIEW v_mes_advice AS SELECT * FROM mes_advice(now());
