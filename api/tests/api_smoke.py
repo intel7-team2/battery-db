@@ -4,7 +4,7 @@ smoke.sql을 COMMIT으로 바꿔 넣은 **시험용 DB**에 띄운 API를 대상
 운영 DB 'battery'에는 돌리지 말 것).
 
     BASE=http://127.0.0.1:8001 READ_KEY=bdb_... WRITE_KEY=bdb_... python tests/api_smoke.py
-    (PACK_KEY=bdb_... write:pack 키를 주면 작업 지시 시험도. 12_work_order.sql 필요)
+    (PACK_KEY=bdb_... write:pack 키를 주면 작업 지시·MES 시험도. 12_work_order.sql, 14_mes_plan.sql 필요)
 """
 import json
 import os
@@ -140,6 +140,14 @@ if PACK:
           == ["created", "released", "created", "cancelled"], b)
     s, b = call("POST", "/work-orders/WO-NONE/release", PACK); check("unknown job -> 404", s == 404, s)
     s, b = call("GET", "/work-orders/active", READ); check("active endpoint", s == 200, s)
+
+    # MES 계획 대비 실적 (14_mes_plan.sql)
+    for path in ("/mes/forecast", "/mes/advice", "/mes/stations", "/mes/accuracy"):
+        s, b = call("GET", path, READ); check(f"GET {path}", s == 200 and isinstance(b, list), (s, b))
+    s, b = call("POST", f"/mes/replan/{j}", PACK); check("replan a cancelled job -> 409", s == 409, (s, b))
+    s, b = call("POST", "/mes/replan/WO-NONE", PACK); check("replan unknown job -> 404", s == 404, s)
+    s, b = call("POST", f"/mes/replan/{j}", WRITE); check("2A key cannot replan -> 403", s == 403, s)
+    s, b = call("GET", f"/mes/forecast/{j}", READ); check("forecast detail has plans", s == 200 and "plans" in b, (s, b))
 
 print(f"\n{'FAILED ' + str(failed) if failed else 'all passed'}")
 sys.exit(1 if failed else 0)

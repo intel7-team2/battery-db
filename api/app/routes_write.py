@@ -254,3 +254,43 @@ async def work_order_action(job_id: str, action: MesAction, body: WorkOrderActio
             raise HTTPException(404, "work order not found")
         raise HTTPException(409, f"cannot {action} a work order that is {cur['status']}")
     return row
+
+
+# ── MES 재계획 (schema/14_mes_plan.sql, 제안) ────────────
+# 권고(GET /mes/advice)를 보고 사람이 누른다. 계획 판만 늘어나고 라인에는 아무것도 쓰지 않는다.
+
+PlanTrigger = Literal["initial", "manual", "drift", "slow_station", "ng_streak", "held", "resumed"]
+
+
+class ReplanIn(BaseModel):
+    trigger: PlanTrigger = "manual"
+
+
+class StdFromCyclesIn(BaseModel):
+    since: AwareDatetime = Field(description="이 시각 이후 station.cycle 중앙값을 표준으로")
+    pack_type: Literal[4, 6] = 4
+    min_n: int = Field(3, ge=1, le=1000)
+
+
+@router.post("/mes/replan/{job_id}", status_code=201)
+async def mes_replan(job_id: str, body: ReplanIn | None = None, c: Client = Depends(writer)):
+    """지금 예상으로 새 계획 판을 만든다 (판 번호 +1). 끝난 작업, 목표 없음, takt를 모름(사이클·표준 없음)은 409."""
+    role = _check_line(c, "PACK")
+    trigger = body.trigger if body else "manual"
+    try:
+        row = await db.fetchrow("SELECT * FROM mes_replan($1, $2, $3)", job_id, trigger, c.name, role=role)
+    except asyncpg.RaiseError as err:
+        if err.message.startswith("unknown job"):
+            raise HTTPException(404, "work order not found") from err
+        raise HTTPException(409, err.message) from err
+    except asyncpg.PostgresError as err:
+        raise _db_refused(err) from err
+    return row
+
+
+@router.post("/mes/std-from-cycles", status_code=201)
+async def mes_std_from_cycles(body: StdFromCyclesIn, c: Client = Depends(writer)):
+    """since 이후 측정 사이클 중앙값을 표준 시간으로 추가 (min_n 사이클 이상인 스테이션만). 지난 표준은 남는다."""
+    role = _check_line(c, "PACK")
+    return await db.fetchrow("SELECT mes_std_from_cycles($1, $2, $3::smallint, $4) AS inserted",
+                             body.since, c.name, body.pack_type, body.min_n, role=role)

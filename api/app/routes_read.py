@@ -173,3 +173,39 @@ async def work_order(job_id: str):
     w["timeline"] = await db.fetch(
         "SELECT * FROM v_work_order_timeline WHERE job_id = $1 ORDER BY occurred_at", job_id)
     return w
+
+
+# ── MES 계획 대비 실적 (schema/14_mes_plan.sql, 제안) ──────
+
+@router.get("/mes/forecast")
+async def mes_forecast_all():
+    """시작 전·운전 중 작업마다 완료 예상 (v_work_order_forecast): 남은 수, takt와 출처, 예상 완료, 계획과 차이(drift_s)."""
+    return await db.fetch("SELECT * FROM v_work_order_forecast ORDER BY job_id")
+
+
+@router.get("/mes/forecast/{job_id}")
+async def mes_forecast_job(job_id: str):
+    """작업 하나: 지금 예상 + 계획 판 이력(work_order_plan) + 끝났으면 판마다 오차(v_plan_accuracy)."""
+    _one(await db.fetchrow("SELECT 1 AS ok FROM work_order WHERE job_id = $1", job_id), "work order")
+    f = await db.fetchrow("SELECT * FROM mes_forecast($1)", job_id)
+    f["plans"] = await db.fetch("SELECT * FROM work_order_plan WHERE job_id = $1 ORDER BY version", job_id)
+    f["accuracy"] = await db.fetch("SELECT * FROM v_plan_accuracy WHERE job_id = $1 ORDER BY version", job_id)
+    return f
+
+
+@router.get("/mes/advice")
+async def mes_advice():
+    """지금 권고 (v_mes_advice): no_plan · drift · slow_station · ng_streak · held_long. 라인에는 쓰지 않는다."""
+    return await db.fetch("SELECT * FROM v_mes_advice ORDER BY job_id NULLS LAST, kind")
+
+
+@router.get("/mes/stations")
+async def mes_stations():
+    """스테이션별 최근 20 사이클 중앙값·p90, 표준, 표준 대비, 병목 (v_station_perf)."""
+    return await db.fetch("SELECT * FROM v_station_perf ORDER BY station_code")
+
+
+@router.get("/mes/accuracy")
+async def mes_accuracy(limit: int = Query(200, ge=1, le=2000)):
+    """끝난 작업의 계획 판마다 예상 완료 - 실제 완료 (error_s, 음수 = 늦게 끝남). KPI."""
+    return await db.fetch("SELECT * FROM v_plan_accuracy ORDER BY made_at DESC LIMIT $1", limit)

@@ -56,14 +56,21 @@ curl.exe -H "X-API-Key: bdb_..." "https://<API 도메인>/runs?line=2A"
 | GET | `/work-orders?status=&limit=` | read | 작업 + 진행 (`v_work_order_progress`). 우선순위 순, `?status=released` 첫 행 = 다음 작업 |
 | GET | `/work-orders/active` | read | 라인에 올라간 작업 (없으면 null) |
 | GET | `/work-orders/{job_id}` | read | 작업 + PLC 누계 대조 + 상태 이력 |
+| GET | `/mes/forecast` | read | 운전 중 작업의 완료 예상, takt와 출처, 계획과 차이 (`v_work_order_forecast`) |
+| GET | `/mes/forecast/{job_id}` | read | 작업 하나: 예상 + 계획 판 이력 + 판마다 오차 |
+| GET | `/mes/advice` | read | 재계획·점검 권고 (`v_mes_advice`): 계획 없음, 계획 차이, 느린 스테이션, NG 연속, 오래 멈춤 |
+| GET | `/mes/stations` | read | 스테이션 최근 사이클 중앙값·p90 vs 표준, 병목 (`v_station_perf`) |
+| GET | `/mes/accuracy?limit=` | read | 끝난 작업의 계획 판마다 예상 완료 오차 (KPI) |
 | POST | `/runs` | write:2a / write:pack | 시험 시작 → `run_id` |
 | POST | `/runs/{run_id}/end` | 같은 라인 write | 시험 끝 |
 | POST | `/events` | write:2a / write:pack | 이벤트 묶음 저장 (초안, 아래). `seq`는 `event_log.seq`에 저장 |
 | POST | `/collector/health` | write:2a / write:pack | 수집기 상태 1건 (수집기가 30초마다) |
 | POST | `/work-orders` | write:pack | 작업 만들기 (`created`). `job_id` 없으면 `WO-<YYMMDD>-<job_no>` |
 | POST | `/work-orders/{job_id}/{action}` | write:pack | MES 쪽 상태 변경: `release`·`revoke`·`cancel`·`close`. 안 되는 전이는 409 |
+| POST | `/mes/replan/{job_id}` | write:pack | 새 계획 판 (`trigger`: manual, drift, held …). 끝난 작업·takt 모름은 409. 라인에는 쓰지 않는다 |
+| POST | `/mes/std-from-cycles` | write:pack | `since` 이후 측정 사이클 중앙값을 표준 시간으로 추가 |
 
-작업 지시 엔드포인트는 `schema/12_work_order.sql`(제안, 아직 `battery_test`만)이 있어야 돈다. 라인 쪽 상태(적재·시작·멈춤·완료)는 API가 아니라 수집기의 `job.*` 이벤트로 바뀐다 ([work-order.md](../docs/work-order.md) 4절).
+작업 지시 엔드포인트는 `schema/12_work_order.sql`, MES 엔드포인트는 `14_mes_plan.sql`(둘 다 제안, 아직 `battery_test`만)이 있어야 돈다 ([mes-plan.md](../docs/mes-plan.md)). 라인 쪽 상태(적재·시작·멈춤·완료)는 API가 아니라 수집기의 `job.*` 이벤트로 바뀐다 ([work-order.md](../docs/work-order.md) 4절).
 
 ### `POST /events` (초안)
 
