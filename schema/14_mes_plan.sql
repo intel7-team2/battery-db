@@ -275,7 +275,7 @@ LANGUAGE sql STABLE AS $$
                          ORDER BY occurred_at DESC, id DESC LIMIT 1) e ON true
     )
     -- 계획 없음
-    SELECT w.job_id, NULL::text, 'no_plan', 'info', '계획 판이 없다: 첫 계획을 만든다',
+    SELECT w.job_id, NULL::text, 'no_plan', 'info', '계획 없음: 1차 계획 작성',
            jsonb_build_object('status', w.status)
       FROM ws w
      WHERE w.status IN ('released', 'loaded', 'running')
@@ -283,7 +283,7 @@ LANGUAGE sql STABLE AS $$
     UNION ALL
     -- 예상 완료가 계획에서 벗어남: 2분 또는 계획상 남은 시간의 15% 중 큰 쪽
     SELECT f.job_id, NULL, 'drift', CASE WHEN f.drift_s > 0 THEN 'warn' ELSE 'info' END,
-           CASE WHEN f.drift_s > 0 THEN '계획보다 늦다: 재계획' ELSE '계획보다 빠르다: 재계획' END,
+           CASE WHEN f.drift_s > 0 THEN '계획 대비 지연: 재계획' ELSE '계획 대비 빠름: 재계획' END,
            jsonb_build_object('drift_s', f.drift_s, 'predicted_end', f.predicted_end, 'plan_end', f.plan_end,
                               'plan_version', f.plan_version, 'takt_ms', f.takt_ms, 'takt_source', f.takt_source)
       FROM ws w, LATERAL mes_forecast(w.job_id, p_at) f
@@ -291,7 +291,7 @@ LANGUAGE sql STABLE AS $$
        AND abs(f.drift_s) > greatest(120, 0.15 * extract(epoch FROM f.plan_end - p_at))
     UNION ALL
     -- 느린 스테이션: 최근 5 사이클 중앙값이 표준의 1.3배 넘음 (30분 안)
-    SELECT NULL, c.station_code, 'slow_station', 'warn', '스테이션이 표준보다 느리다: 점검',
+    SELECT NULL, c.station_code, 'slow_station', 'warn', 'CT가 표준보다 길다: 점검',
            jsonb_build_object('median_ms', c.median_ms, 'std_ms', s.cycle_ms, 'std_basis', s.basis, 'n', c.n)
       FROM (SELECT station_code, count(*) AS n,
                    percentile_cont(0.5) WITHIN GROUP (ORDER BY cycle_ms)::integer AS median_ms
@@ -304,7 +304,7 @@ LANGUAGE sql STABLE AS $$
      WHERE c.median_ms > 1.3 * s.cycle_ms
     UNION ALL
     -- NG 연속 3개 (작업 안)
-    SELECT w.job_id, NULL, 'ng_streak', 'alert', '최근 3개 연속 NG: 멈추고 원인 확인',
+    SELECT w.job_id, NULL, 'ng_streak', 'alert', '최근 3개 연속 NG: 정지 후 원인 확인',
            jsonb_build_object('packs', (SELECT jsonb_agg(pack_id) FROM (
                 SELECT pack_id FROM pack WHERE pack.job_id = w.job_id AND completed_at <= p_at
                  ORDER BY completed_at DESC LIMIT 3) z))
@@ -315,7 +315,7 @@ LANGUAGE sql STABLE AS $$
                  ORDER BY completed_at DESC LIMIT 3) z) = 3
     UNION ALL
     -- 5분 넘게 멈춤
-    SELECT w.job_id, NULL, 'held_long', 'warn', '5분 넘게 멈춤: 원인 해결 또는 재계획',
+    SELECT w.job_id, NULL, 'held_long', 'warn', '5분 넘게 보류: 원인 해결 또는 재계획',
            jsonb_build_object('status', w.status, 'since', w.since, 'reason', w.reason)
       FROM ws w
      WHERE w.status IN ('held', 'suspended') AND w.since < p_at - interval '5 min';
