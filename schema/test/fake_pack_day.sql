@@ -55,6 +55,10 @@ DECLARE
     v_lastplan timestamptz;
     v_n      integer := 0;
 BEGIN
+    -- 지울 수 없는 행(계획 판·표준·상태 이력)을 COMMIT한다. 운영 DB에서 실수로 돌리지 않게
+    IF current_database() <> 'battery_test' THEN
+        RAISE EXCEPTION 'fake_pack_day.sql is for battery_test only, not %', current_database();
+    END IF;
     INSERT INTO sim_run (line, purpose, scene_version, note)
     VALUES ('PACK', 'test', 'fake-pack-day', 'MES plan-vs-actual demo (simulated)') RETURNING run_id INTO v_run;
     SELECT recipe_id INTO v_rec FROM pack_recipe WHERE pack_type = 4 ORDER BY version DESC LIMIT 1;

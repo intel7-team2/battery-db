@@ -70,9 +70,13 @@ CREATE TRIGGER station_std_time_readonly BEFORE UPDATE OR DELETE ON station_std_
 -- 허브 station.cycle: payload cycle_ms (시작 ↑ → 완료 ↑, 없을 수 있음), interval_ms (완료 간격), pallet_no
 CREATE OR REPLACE VIEW v_station_cycle AS
 SELECT e.event_id, e.station_code, e.entity_id AS pack_id, p.job_id, e.run_id,
-       (e.payload->>'cycle_ms')::integer    AS cycle_ms,
-       (e.payload->>'interval_ms')::integer AS interval_ms,
-       (e.payload->>'pallet_no')::integer   AS pallet_no,
+       -- 숫자가 아닌 값(다른 클라이언트·손으로 넣은 이벤트)은 null: 한 건 때문에 /mes 전체가 깨지지 않게
+       CASE WHEN jsonb_typeof(e.payload->'cycle_ms') = 'number'
+            THEN round((e.payload->>'cycle_ms')::numeric)::integer END    AS cycle_ms,
+       CASE WHEN jsonb_typeof(e.payload->'interval_ms') = 'number'
+            THEN round((e.payload->>'interval_ms')::numeric)::integer END AS interval_ms,
+       CASE WHEN jsonb_typeof(e.payload->'pallet_no') = 'number'
+            THEN round((e.payload->>'pallet_no')::numeric)::integer END   AS pallet_no,
        e.occurred_at
   FROM event_log e
   LEFT JOIN pack p ON p.pack_id = e.entity_id
@@ -128,6 +132,10 @@ $$;
 -- ── 4. 예상·재계획 ─────────────────────────────────────────────────
 
 -- 완료 예상. takt 출처 순서: 이 작업의 최근 완료 간격(팩 3개 이상) → 스테이션 측정 병목 → 표준 병목
+-- 아직 나온 팩이 없으면 첫 팩이 라인을 한 번 지나는 시간(스테이션 시간 합, 이송 제외)을 더하고,
+-- 아직 투입 전이면 계획 시작(planned_start)부터 센다.
+-- p_at은 과거 시각도 받지만 표준·측정 병목은 지금 값을 쓴다 (시험·가짜 하루는 시간 순으로 넣어서 맞다).
+-- 측정 병목은 팩 종류를 가리지 않는다 (6셀 작업이 생기면 나눈다).
 CREATE OR REPLACE FUNCTION mes_forecast(p_job text, p_at timestamptz DEFAULT now())
 RETURNS TABLE (job_id text, status text, target_qty integer, ok integer, ng integer, wip integer,
                remaining integer, yield_pct numeric, takt_ms integer, takt_source text,
@@ -142,6 +150,8 @@ DECLARE
     v_starts integer;
     v_end    timestamptz;
     v_actual timestamptz;
+    v_lead   integer;
+    v_base   timestamptz;
     pl       work_order_plan;
 BEGIN
     SELECT * INTO w FROM work_order x WHERE x.job_id = p_job;
@@ -186,7 +196,18 @@ BEGIN
         ELSE
             -- 재공(이미 라인 위)은 그대로 나오고, 모자라는 만큼 수율로 나눠 더 투입
             v_starts := greatest(ceil(remaining / greatest(v_yield, 0.2))::integer - wip, 0);
-            v_end := p_at + make_interval(secs => (v_starts + least(wip, remaining)) * v_takt / 1000.0);
+            v_base := CASE WHEN v_started = 0 THEN greatest(p_at, coalesce(w.planned_start, p_at)) ELSE p_at END;
+            IF v_ok + v_ng = 0 THEN
+                SELECT sum(coalesce(pf.median_ms, sd.cycle_ms)) INTO v_lead
+                  FROM station s
+                  LEFT JOIN v_station_perf pf ON pf.station_code = s.station_code AND pf.n >= 3
+                  LEFT JOIN v_station_std_current sd ON sd.station_code = s.station_code AND sd.pack_type = w.pack_type
+                 WHERE s.line = 'PACK';
+                v_lead := greatest(coalesce(v_lead, v_takt), v_takt);
+                v_end := v_base + make_interval(secs => (v_lead + (v_starts + least(wip, remaining) - 1) * v_takt) / 1000.0);
+            ELSE
+                v_end := v_base + make_interval(secs => (v_starts + least(wip, remaining)) * v_takt / 1000.0);
+            END IF;
         END IF;
     END IF;
 
