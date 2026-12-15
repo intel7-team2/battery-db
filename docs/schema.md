@@ -315,6 +315,27 @@ design-notes의 "공급 인계" 규칙을 따른다. 같은 request_id로는 다
 
 빈칸 재작업으로 셀을 바꾸면 이 행을 고친다. 바뀌기 전 기록은 event_log에 남는다.
 
+`schema/09_pack_binding.sql`(12/2)에서 `cell_id`를 null 허용으로 바꾸고 `tray_load_id`, `tray_pos`, `bind_method`(`assigned` / `read` / `unbound`)를 추가했다.
+2A 셀은 실물로 팩 라인에 오지 않으므로, 실물 트레이를 올릴 때 DB가 출고 가능한 2A 셀을 트레이 칸에 배정하고(`tray_load`, `tray_load_slot`) R1이 집은 칸으로 슬롯의 2A 셀을 정한다.
+
+**실물 셀 ID 추가 (12/9 결정, `schema/11_phys_cell.sql`)**: 실물 셀마다 영구 QR(예: `P001`)을 붙이고 R1이 집은 뒤 웹캠 스테이션에서 읽는다 (pack-production `docs/process.md` "셀 ID 확인").
+실물 셀은 run마다 다시 쓰고 2A 셀은 run마다 새로 생기므로 **2A cell_id를 라벨에 넣지 않는다.** 2A 연결은 지금처럼 트레이 배정(`assigned`)으로 둔다.
+
+**12/14 변경 (제안, pack-production `35caf2b`)**: 시험·시연용 실물 셀 32개(+ 트레이 16, − 트레이 16)는 run 16에 고정하고 **라벨 = run 16 2A cell_id** (예: `R0016-001186`).
+DB는 이렇게 받는다:
+- 라벨은 `phys_cell`에 등록하고 그 실물 셀이 대표하는 2A 셀을 `phys_cell.cell_id`에 둔다 (`phys_cell.registered` 이벤트).
+- `pack_slot.cell_id`에는 넣지 않는다. 01의 `UNIQUE`(한 2A 셀은 한 팩에만) 때문에 같은 실물 셀을 다시 쓰면 두 번째 팩부터 실패한다.
+  라벨 셀 슬롯은 `cell_id = null`, `phys_cell_id = 라벨`, `bind_method = 'read'`. 2A 이력은 `v_pack_trace_phys.trace_cell_id`로 본다.
+- 라벨 셀 트레이는 `tray.loaded`에 `"bind": "scan"`. 09 자동 배정(가장 오래된 박스 배정·`consumed`)을 하지 않고 칸을 `unbound`로 둔다.
+
+| 항목 | 내용 |
+|---|---|
+| `phys_cell` 테이블 | `phys_cell_id text PK`, `active`, `registered_at`, `note`, (12/14) `cell_id` (FK → `cell`, 대표하는 2A 셀), `orientation` (담기는 트레이 1/2). 등록된 라벨 목록. `phys_cell.registered` 이벤트나 팩 팀(`writer_pack`)이 넣고 폐기하면 `active = false` |
+| `pack_slot.phys_cell_id` | 스캔으로 읽은 실물 셀 ID (FK → `phys_cell`). 스캔 없이 넣었거나 등록 안 된 ID면 null |
+| `pack_slot.scan_attempts` | 읽힐 때까지 돌린 횟수 (1~9) |
+| `bind_method` | 칸에 배정된 2A 셀이 있으면 `assigned` 그대로. 배정 없는 칸(`"bind": "scan"` 트레이)에서 등록된 라벨을 읽으면 `read` (12/14), 이때 `cell_id`는 null |
+| UNIQUE 아님 | 실물 셀은 팩을 풀면 다시 쓰므로 여러 팩에 나온다. 지금 위치는 `v_phys_cell_last` |
+
 ### pack_inspection: 검사 1회에 1행
 
 | 컬럼 | 형식 | 설명 |
@@ -372,9 +393,12 @@ run 단위 뷰에는 `purpose`가 있고, 관제 화면·알림은 `purpose <> '
 
 ## 정해야 할 것
 
-- [ ] 셀 ID 형식: 2A 일련번호(32비트)와 실물 셀 QR을 같은 컬럼에 둘지
-- [ ] 2A 가상 셀과 팩 라인 실물 셀의 관계 (실물 셀 QR과 가상 셀 ID를 잇는 테이블이 필요한지)
-- [ ] 셀 박스 두 개가 방향별인지 등급별인지 (cell_box에 컬럼을 추가할지)
+- [x] 2A 가상 셀과 팩 라인 실물 셀의 관계: 트레이 적재 때 DB가 배정 (12/2, `09_pack_binding.sql`)
+- [x] 셀 ID 형식: 2A cell_id와 실물 셀 ID를 **따로** 둔다. 실물 셀은 영구 QR, 2A ID는 배정 (12/9)
+- [x] 팩 라인 셀 공급 두 개: + / − **방향별 트레이** (각 12칸). 2A `cell_box`는 그대로 등급별
+- [x] `pack_slot.phys_cell_id`, `phys_cell` 추가와 `pack.cell_placed` 투영 수정 (`11_phys_cell.sql`, 12/9)
+- [ ] 실물 셀 라벨 목록 (`phys_cell` 행): 12/14 run 16 세트 32개. pack-production `ROBOT/cell_scan.py register`로 만든 `phys_cell.registered` 이벤트를 올린다 (11 서버 적용 뒤)
+- [ ] R1 배출 기록을 event_log로만 둘지, 조회용 테이블을 따로 만들지
 - [ ] digital-twin-b가 쓰는 테이블이 있는지
 - [ ] 수집기 구조: 라인마다 테이블에 직접 쓸지, event_log만 쓰고 한 곳에서 테이블로 풀지
 - [ ] 계정(라인별 쓰기 권한 분리), 백업
@@ -398,3 +422,25 @@ run 단위 뷰에는 `purpose`가 있고, 관제 화면·알림은 `purpose <> '
 
 - 이벤트마다 `event_projection`에 결과 1행. 실패해도 이벤트 저장은 막지 않고 `error`에 사유 → `v_projection_errors`
 - 트리거 전에 들어온 이벤트: `SELECT project_events();` (가짜 run 제외, 이미 옮긴 것은 건너뜀)
+
+## 7. 팩 라인 이벤트 (`schema/09_pack_binding.sql`, `schema/11_phys_cell.sql`)
+
+| 이벤트 | entity_id | payload | 처리 |
+|---|---|---|---|
+| `tray.loaded` | 트레이 QR | `orientation` (1 + 위, 2 − 위), `capacity` (기본 12, 12/14부터 16), (11) `bind` (`assign` 기본 / `scan`) | 09. `tray_load` 1행 + 2A 셀 배정. `scan`이면 배정 없이 `unbound` 칸만 (11) |
+| `phys_cell.registered` | 라벨 ID | `cell_id` (2A 셀, 선택), `orientation` (선택), `note` | 11. `phys_cell` 등록·갱신. 없는 2A 셀이면 `skip` |
+| `pack.cell_placed` | 팩 ID | `slot`, `orientation`, `tray_pos`, (11) `phys_cell_id`, `scan_attempts` | `pack_slot` 1행, 배정된 2A 셀 `in_pack`. 실물 ID가 `phys_cell`에 없으면 null로 두고 결과에 `unknown phys_cell <ID>` |
+| `pack.cell_scan_failed` | 팩 ID | `orientation`, `tray_pos`, `attempts` (미판독이라 실물 ID 없음) | 11. event_log에만 (projection `skip`). `v_r1_scan_issues` |
+| `pack.cell_rejected` | 실물 셀 ID | `reason` (`unknown_cell` / `duplicate` / `wrong_orientation`), `orientation`, `tray_pos`, `pack_id`, `pole_up` | 11. event_log에만. `v_r1_scan_issues` |
+
+| 뷰 (11) | 용도 |
+|---|---|
+| `v_pack_trace_phys` | `v_pack_trace`(09) + `phys_cell_id`, `scan_attempts`, (12/14) `trace_cell_id` (배정 셀, 없으면 라벨의 2A 셀), `trace_grade`, `trace_ocv_mv`, `trace_ir_mohm`. 09 뷰는 그대로 둔다 (컬럼을 붙이면 09를 다시 돌릴 수 없음) |
+| `v_r1_scan_issues` | 미판독·배출 목록 (`issue` = `no_read` 또는 배출 사유). 라벨·조명 점검용 |
+| `v_phys_cell_last` | 실물 셀마다 마지막으로 들어간 팩·슬롯, 넣은 횟수. `duplicate` 판단 참고 |
+
+`project_pack_event()`는 11에서 다시 정의한다. 09를 다시 돌렸으면 11도 다시 돌린다.
+시험: battery_test에서 `schema/test/phys_cell.sql` (ROLLBACK).
+
+- 셀을 배출하면 R1은 같은 트레이의 다음 칸을 집는다. 배출된 칸에 배정된 2A 셀은 `in_pack`이 되지 않고 남는다.
+- 등급·LOT 보류는 스캔에서 보지 않는다. `assign_tray()`가 출고 가능한 박스만 배정한다.
