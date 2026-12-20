@@ -68,6 +68,11 @@ s, b = call("GET", "/cells/NOPE", READ);            check("unknown cell -> 404",
 s, b = call("GET", "/lots", READ);                  check("lots", s == 200 and b, b)
 s, b = call("GET", "/alarms/open", READ);           check("alarms open", s == 200, s)
 s, b = call("GET", "/packs/PK-SMOKE/trace", READ);  check("pack trace 4 slots", s == 200 and len(b) == 4, (s, b))
+s, b = call("GET", "/packs", READ);                 check("packs listed with sort_check", s == 200 and any(p["pack_id"] == "PK-SMOKE" and "sort_check" in p for p in b), (s, b))
+s, b = call("GET", "/packs?missing=true", READ);    check("packs?missing=true", s == 200 and all(p["missing_at"] for p in b), (s, b))
+s, b = call("GET", "/packs/PK-SMOKE/trace", READ);  cid, lot = b[0]["cell_id"], b[0]["lot_code"]
+s, b = call("GET", f"/cells/{cid}/packs", READ);    check("cell -> pack", s == 200 and [p["pack_id"] for p in b] == ["PK-SMOKE"], (s, b))
+s, b = call("GET", f"/lots/{lot}/packs", READ);     check("lot -> packs", s == 200 and cid in b[0]["cells"], (s, b))
 
 # 쓰기 권한
 s, b = call("POST", "/runs", READ, {"line": "2A"});  check("read key cannot write -> 403", s == 403, s)

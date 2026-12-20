@@ -15,6 +15,7 @@
 --   job.*                         → 12_work_order.sql project_job_event() (12/9, 작업 지시 상태·PLC 누계)
 --   pack.identified · inspected · lidded · voltage · sorted
 --                                 → 13_pack_projection.sql project_pack_line_event() (12/9, 팩·팩 검사)
+--   pack.missing · found          → 15_pack_quality.sql project_pack_quality_event() (12/20, 손으로 뺀 팩)
 --   그 밖 (hmi.command 등) → event_log에만 남김
 --
 -- 옮긴 기록은 event_projection에 남는다 (이벤트당 1행). 이미 옮긴 이벤트는 다시 옮기지 않으므로
@@ -126,6 +127,12 @@ BEGIN
             RETURN 'skip: 13_pack_projection not applied';
         END IF;
         RETURN project_pack_line_event(e);   -- 13_pack_projection.sql
+
+    ELSIF e.event_type IN ('pack.missing', 'pack.found') THEN
+        IF to_regprocedure('project_pack_quality_event(event_log)') IS NULL THEN
+            RETURN 'skip: 15_pack_quality not applied';
+        END IF;
+        RETURN project_pack_quality_event(e);   -- 15_pack_quality.sql
     END IF;
     RETURN 'skip';
 END $$;

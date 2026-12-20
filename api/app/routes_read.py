@@ -131,6 +131,35 @@ async def run_gaps(run_id: int):
             "gaps": gaps, "tail_missing": tail_missing, **tail, "incomplete_cells": cells}
 
 
+# ── 팩 품질 (schema/15_pack_quality.sql, 제안) ─────────────
+
+@router.get("/packs")
+async def packs(check: Literal["ok", "mismatch", "incomplete"] | None = None,
+                missing: bool = False,
+                limit: int = Query(100, ge=1, le=1000)):
+    """팩 목록 + 분류 대조 (v_pack_quality), 최근 것부터. `missing=true`면 지금 사라진 팩만."""
+    return await db.fetch(
+        """SELECT * FROM v_pack_quality
+            WHERE ($1::text IS NULL OR sort_check = $1) AND (NOT $2 OR missing_at IS NOT NULL)
+            ORDER BY created_at DESC, pack_id DESC LIMIT $3""",
+        check, missing, limit)
+
+
+@router.get("/cells/{cell_id}/packs")
+async def cell_packs(cell_id: str):
+    """셀 → 들어간 팩 (v_cell_pack). 라벨 셀은 여러 팩을 거칠 수 있다, 최근 것부터."""
+    return await db.fetch("SELECT * FROM v_cell_pack WHERE cell_id = $1 ORDER BY placed_at DESC", cell_id)
+
+
+@router.get("/lots/{lot_code}/packs")
+async def lot_packs(lot_code: str):
+    """LOT → 그 LOT 셀이 들어간 팩과 셀 (v_cell_pack). LOT 문제가 나면 찾아야 할 팩."""
+    return await db.fetch(
+        """SELECT pack_id, pack_status, final_result, destination, array_agg(cell_id ORDER BY slot_no) AS cells
+             FROM v_cell_pack WHERE lot_code = $1
+            GROUP BY pack_id, pack_status, final_result, destination ORDER BY max(placed_at) DESC""", lot_code)
+
+
 @router.get("/packs/{pack_id}/trace")
 async def pack_trace(pack_id: str):
     """팩 → 슬롯 → 셀 → LOT·박스·2A 검사값 (v_pack_trace)."""

@@ -418,6 +418,7 @@ run 단위 뷰에는 `purpose`가 있고, 관제 화면·알림은 `purpose <> '
 | `pack.identified` (제안, `13_pack_projection.sql`) | `pack` 1행. 작업은 payload `job_id`/`job_no` → 라인에 올라간 작업 → 없으면 null |
 | `pack.inspected` | `pack_inspection` `assembly_vision` (PACK-VIS1) / `lid_vision` (PACK-VIS2). `ng_code` 101·102·103·201·202·203·999 → `ng_reason` |
 | `pack.lidded` · `pack.voltage` · `pack.sorted` | `pack.status` (앞으로만), 전압 `pack_inspection` `voltage`, 분류 `final_result`·`destination`·`completed_at`. 뷰 `v_pack_summary` |
+| `pack.missing` / `pack.found` (제안, `15_pack_quality.sql`) | `pack_absence` 1행 / `found_at`. 뷰 `v_pack_quality`(분류와 검사 결과 대조), `v_cell_pack`(셀·LOT → 팩) |
 | 그 밖 (`hmi.command` 등) | `event_log`에만 |
 
 - 이벤트마다 `event_projection`에 결과 1행. 실패해도 이벤트 저장은 막지 않고 `error`에 사유 → `v_projection_errors`
