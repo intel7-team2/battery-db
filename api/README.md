@@ -52,6 +52,8 @@ curl.exe -H "X-API-Key: bdb_..." "https://<API 도메인>/runs?line=2A"
 | GET | `/alarms/open` | read | 열린 알람 |
 | GET | `/collectors` | read | 수집기별 최신 상태, 누락 수, 끊김(stale) (`v_collector_status`) |
 | GET | `/runs/{run_id}/gaps` | read | 빠진 이벤트 순번 구간 + 단계가 빠진 셀 (`v_event_gaps`, `v_cell_incomplete`) |
+| GET | `/packs?check=mismatch&missing=true` | read | 팩 목록 + 분류 대조 (`ok`·`mismatch`·`incomplete`), 사라진 팩 (15) |
+| GET | `/cells/{cell_id}/packs` · `/lots/{lot_code}/packs` | read | 셀·LOT → 들어간 팩 (15) |
 | GET | `/packs/{pack_id}/trace` | read | 팩 → 셀 → 2A 검사값 |
 | GET | `/work-orders?status=&limit=` | read | 작업 + 진행 (`v_work_order_progress`). 우선순위 순, `?status=released` 첫 행 = 다음 작업 |
 | GET | `/work-orders/active` | read | 라인에 올라간 작업 (없으면 null) |
@@ -70,7 +72,7 @@ curl.exe -H "X-API-Key: bdb_..." "https://<API 도메인>/runs?line=2A"
 | POST | `/mes/replan/{job_id}` | write:pack | 새 계획 판 (`trigger`: manual, drift, held …). 끝난 작업·takt 모름은 409. 라인에는 쓰지 않는다 |
 | POST | `/mes/std-from-cycles` | write:pack | `since` 이후 측정 사이클 중앙값을 표준 시간으로 추가 |
 
-작업 지시 엔드포인트는 `schema/12_work_order.sql`, MES 엔드포인트는 `14_mes_plan.sql`(둘 다 제안, 아직 `battery_test`만)이 있어야 돈다 ([mes-plan.md](../docs/mes-plan.md)). 라인 쪽 상태(적재·시작·멈춤·완료)는 API가 아니라 수집기의 `job.*` 이벤트로 바뀐다 ([work-order.md](../docs/work-order.md) 4절).
+작업 지시 엔드포인트는 `schema/12_work_order.sql`, MES 엔드포인트는 `14_mes_plan.sql`, `/packs`·셀·LOT → 팩은 `15_pack_quality.sql`(모두 제안, 아직 `battery_test`만)이 있어야 돈다 ([mes-plan.md](../docs/mes-plan.md)). 라인 쪽 상태(적재·시작·멈춤·완료)는 API가 아니라 수집기의 `job.*` 이벤트로 바뀐다 ([work-order.md](../docs/work-order.md) 4절).
 
 ### `POST /events` (초안)
 
