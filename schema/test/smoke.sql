@@ -151,10 +151,10 @@ BEGIN
     UPDATE supply_handoff SET status = 'confirmed', confirmed_at = now() WHERE request_id = 'REQ-SMOKE-1';
     UPDATE cell_box SET status = 'handed_over' WHERE box_id = v_box;
 
-    INSERT INTO pack_recipe (pack_type, version) VALUES (4, 1);
-    INSERT INTO recipe_slot SELECT recipe_id, s, 1 FROM pack_recipe, generate_series(1, 4) s WHERE pack_type = 4;
-    INSERT INTO work_order (job_id, pack_type, recipe_id) SELECT 'JOB-SMOKE', 4, recipe_id FROM pack_recipe WHERE pack_type = 4;
-    INSERT INTO pack (pack_id, job_id, pack_type, recipe_id) SELECT 'PK-SMOKE', 'JOB-SMOKE', 4, recipe_id FROM pack_recipe WHERE pack_type = 4;
+    INSERT INTO pack_recipe (pack_type, version) VALUES (4, 994);
+    INSERT INTO recipe_slot SELECT recipe_id, s, 1 FROM pack_recipe, generate_series(1, 4) s WHERE pack_type = 4 AND version = 994;
+    INSERT INTO work_order (job_id, pack_type, recipe_id) SELECT 'JOB-SMOKE', 4, recipe_id FROM pack_recipe WHERE pack_type = 4 AND version = 994;
+    INSERT INTO pack (pack_id, job_id, pack_type, recipe_id) SELECT 'PK-SMOKE', 'JOB-SMOKE', 4, recipe_id FROM pack_recipe WHERE pack_type = 4 AND version = 994;
     INSERT INTO pack_slot (pack_id, slot_no, cell_id, source_box_id, orientation)
     SELECT 'PK-SMOKE', box_slot, cell_id, box_id, 1 FROM cell WHERE box_id = v_box;
     UPDATE cell SET status = 'in_pack' WHERE box_id = v_box;
@@ -168,7 +168,7 @@ BEGIN
 
     -- 한 셀을 두 팩에 넣을 수 없음
     BEGIN
-        INSERT INTO pack (pack_id, job_id, pack_type, recipe_id) SELECT 'PK-SMOKE-2', 'JOB-SMOKE', 4, recipe_id FROM pack_recipe WHERE pack_type = 4;
+        INSERT INTO pack (pack_id, job_id, pack_type, recipe_id) SELECT 'PK-SMOKE-2', 'JOB-SMOKE', 4, recipe_id FROM pack_recipe WHERE pack_type = 4 AND version = 994;
         INSERT INTO pack_slot (pack_id, slot_no, cell_id) SELECT 'PK-SMOKE-2', 1, cell_id FROM cell WHERE box_id = v_box LIMIT 1;
         RAISE EXCEPTION 'cell placed in two packs';
     EXCEPTION WHEN unique_violation THEN NULL;
