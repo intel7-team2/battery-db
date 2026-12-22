@@ -68,6 +68,7 @@ s, b = call("GET", "/cells/NOPE", READ);            check("unknown cell -> 404",
 s, b = call("GET", "/lots", READ);                  check("lots", s == 200 and b, b)
 s, b = call("GET", "/alarms/open", READ);           check("alarms open", s == 200, s)
 s, b = call("GET", "/packs/PK-SMOKE/trace", READ);  check("pack trace 4 slots", s == 200 and len(b) == 4, (s, b))
+check("pack trace has QR fields", s == 200 and all("phys_cell_id" in r and r["trace_cell_id"] == r["cell_id"] for r in b), (s, b))
 s, b = call("GET", "/packs", READ);                 check("packs listed with sort_check", s == 200 and any(p["pack_id"] == "PK-SMOKE" and "sort_check" in p for p in b), (s, b))
 s, b = call("GET", "/packs?missing=true", READ);    check("packs?missing=true", s == 200 and all(p["missing_at"] for p in b), (s, b))
 s, b = call("GET", "/packs/PK-SMOKE/trace", READ);  cid, lot = b[0]["cell_id"], b[0]["lot_code"]
