@@ -162,8 +162,9 @@ async def lot_packs(lot_code: str):
 
 @router.get("/packs/{pack_id}/trace")
 async def pack_trace(pack_id: str):
-    """팩 → 슬롯 → 셀 → LOT·박스·2A 검사값 (v_pack_trace)."""
-    rows = await db.fetch("SELECT * FROM v_pack_trace WHERE pack_id = $1 ORDER BY slot_no", pack_id)
+    """팩 → 슬롯 → 셀 → LOT·박스·2A 검사값 (v_pack_trace_phys).
+    QR로 읽은 셀은 cell_id가 null이고 phys_cell_id(라벨)와 trace_*(그 라벨의 2A 셀·등급·전압·저항)에 나온다."""
+    rows = await db.fetch("SELECT * FROM v_pack_trace_phys WHERE pack_id = $1 ORDER BY slot_no", pack_id)
     if not rows:
         raise HTTPException(404, "pack not found")
     return rows

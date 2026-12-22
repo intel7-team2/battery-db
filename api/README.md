@@ -54,7 +54,7 @@ curl.exe -H "X-API-Key: bdb_..." "https://<API 도메인>/runs?line=2A"
 | GET | `/runs/{run_id}/gaps` | read | 빠진 이벤트 순번 구간 + 단계가 빠진 셀 (`v_event_gaps`, `v_cell_incomplete`) |
 | GET | `/packs?check=mismatch&missing=true` | read | 팩 목록 + 분류 대조 (`ok`·`mismatch`·`incomplete`), 사라진 팩 (15) |
 | GET | `/cells/{cell_id}/packs` · `/lots/{lot_code}/packs` | read | 셀·LOT → 들어간 팩 (15) |
-| GET | `/packs/{pack_id}/trace` | read | 팩 → 셀 → 2A 검사값 |
+| GET | `/packs/{pack_id}/trace` | read | 팩 → 셀 → 2A 검사값. QR 셀은 `phys_cell_id`·`trace_cell_id`·`trace_*` (`schema/11`) |
 | GET | `/work-orders?status=&limit=` | read | 작업 + 진행 (`v_work_order_progress`). 우선순위 순, `?status=released` 첫 행 = 다음 작업 |
 | GET | `/work-orders/active` | read | 라인에 올라간 작업 (없으면 null) |
 | GET | `/work-orders/{job_id}` | read | 작업 + PLC 누계 대조 + 상태 이력 |
